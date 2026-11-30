@@ -12,6 +12,7 @@ import * as Y from "yjs";
 
 import { generateHash } from "../../src/hashing";
 import { VaultBinding, splice } from "../../src/knap/VaultBinding";
+import { UP_TO_DATE, syncWord } from "../../src/syncStatus";
 import { Hub, MemoryFiles, MemorySeen, device, restart, settle } from "../mocks/vaultHub";
 
 describe("VaultBinding", () => {
@@ -631,6 +632,117 @@ describe("VaultBinding", () => {
 		expect(b.files.map.get("open.md")).toBe("een\ntwee\ndrie van B\n");
 
 		release();
+	});
+
+	describe("an open note whose file and cloud copy stay apart", () => {
+		// Measured 2026-11-30 in the real-Obsidian harness: a build before
+		// #223 bound a Kanban card editor to the whole note. The cloud copy of
+		// the board became the 13-byte card, the 285-byte file stayed as it
+		// was, and the corner said Up to date the whole time.
+		const BOARD =
+			"---\n\nkanban-plugin: board\n\n---\n\n## Todo\n\n- [ ] Bel Ann over de offerte\n- [ ] Factuur Acme\n\n## Bezig\n\n- [ ] Website teksten\n\n## Klaar\n\n- [x] Kickoff\n";
+		const CARD = "- [ ] Bel Ann";
+		const PATH = "Todo Kanban.md";
+
+		async function boardOpenInBrokenEditor() {
+			const hub = new Hub();
+			const files = new MemoryFiles();
+			files.map.set(PATH, BOARD);
+			// No wait before an open note is checked: these tests settle on
+			// turns of the event loop, not on seconds.
+			const binding = new VaultBinding(files, hub.device(), () => "conflict", null, 0, 0);
+			await binding.start();
+			await settle(binding);
+			const release = binding.hold(PATH);
+			await settle(binding);
+
+			// The card editor puts its own text into the note's document.
+			const editor = hub.device();
+			const docId = editor.tree().docIdFor(PATH) as string;
+			await editor.withNote(docId, async ({ doc }) => {
+				splice(doc.getText("content"), BOARD, CARD, doc);
+			});
+			await settle(binding);
+			// And the Kanban view saves the board, which is what is on screen.
+			files.emit({ type: "modify", path: PATH });
+			await settle(binding);
+			const cloud = () =>
+				editor.withNote(docId, async ({ doc }) => doc.getText("content").toString());
+			return { hub, files, binding, release, cloud };
+		}
+
+		it("is a problem, named, rather than Up to date", async () => {
+			const { files, binding, release, cloud } = await boardOpenInBrokenEditor();
+
+			expect(files.map.get(PATH)).toBe(BOARD);
+			expect(await cloud()).toBe(CARD);
+			expect(binding.problems).toBe(1);
+			expect(binding.stuckNotes).toEqual([{ path: PATH, reason: expect.any(String) }]);
+			expect(binding.noteSync(PATH).stuck).not.toBeNull();
+			release();
+		});
+
+		it("on close nothing is written over without a copy", async () => {
+			const { files, binding, release, cloud } = await boardOpenInBrokenEditor();
+
+			release();
+			await settle(binding);
+
+			// Before, close wrote the card over the board and nothing kept it.
+			// Now the cloud keeps the path, as when both sides moved, and the
+			// board survives beside it, here and in the cloud.
+			expect(files.map.get(PATH)).toBe(CARD);
+			expect(files.map.get("Todo Kanban (conflict).md")).toBe(BOARD);
+			expect(await cloud()).toBe(CARD);
+			expect(binding.problems).toBe(0);
+		});
+
+		it("the corner reads Problem, not Up to date", async () => {
+			const { binding, release } = await boardOpenInBrokenEditor();
+			const word = syncWord({
+				signedIn: true,
+				paused: false,
+				syncing: false,
+				connected: true,
+				stuck: binding.problems,
+			});
+			expect(word).not.toBe(UP_TO_DATE);
+			release();
+		});
+
+		it("retry while the note is still open does not write under the editor", async () => {
+			const { files, binding, release, cloud } = await boardOpenInBrokenEditor();
+
+			await binding.retryNote(PATH);
+			await settle(binding);
+
+			expect(files.map.get(PATH)).toBe(BOARD);
+			expect(await cloud()).toBe(CARD);
+			expect(binding.problems).toBe(1);
+			release();
+		});
+
+		it("a file a save behind for a moment is not a problem", async () => {
+			const hub = new Hub();
+			const files = new MemoryFiles();
+			files.map.set("open.md", "een\n");
+			const binding = new VaultBinding(files, hub.device(), () => "conflict", null, 0, 0);
+			const b = await device(hub);
+			await binding.start();
+			await settle(binding, b.binding);
+			const release = binding.hold("open.md");
+
+			await b.files.write("open.md", "een\ntwee\n"); // reaches the editor
+			// and Obsidian saves it before the look comes round
+			files.map.set("open.md", "een\ntwee\n");
+			files.emit({ type: "modify", path: "open.md" });
+			await settle(binding, b.binding);
+
+			expect(binding.problems).toBe(0);
+			release();
+			await settle(binding, b.binding);
+			expect([...files.map.keys()].filter((path) => path.includes("conflict"))).toEqual([]);
+		});
 	});
 
 	it("only markdown is bound; other files stay local", async () => {

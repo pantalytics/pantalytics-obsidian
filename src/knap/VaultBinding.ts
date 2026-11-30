@@ -206,6 +206,23 @@ function hashOf(text: string): Promise<string> {
 	return generateHash(new TextEncoder().encode(text));
 }
 
+/**
+ * How long an open note's file and document may disagree before it is called
+ * a problem.
+ *
+ * Disagreeing for a moment is normal: Obsidian saves a second or two after
+ * the typing stops, so a remote line that just reached the editor is in the
+ * document and not yet in the file. Ten seconds is several saves later. A
+ * note still apart by then has an editor that is not showing its document,
+ * which is what a Kanban card editor bound to the whole note did on
+ * 2026-11-30: the cloud held the card, the file held the board, and the
+ * corner said Up to date.
+ */
+export const OUT_OF_STEP_MS = 10_000;
+
+/** The reason a note out of step is listed under, in the corner and the settings. */
+export const OUT_OF_STEP_REASON = "This file and its cloud copy differ while it is open";
+
 /** When a note whose connection dropped is tried again by itself. */
 const RETRY_DELAYS_MS = [2_000, 5_000, 15_000, 30_000, 60_000];
 
@@ -221,6 +238,13 @@ export class VaultBinding {
 	private failures = 0;
 	/** Notes whose last attempt failed, and why, until one succeeds. */
 	private stuck = new Map<string, string>();
+	/**
+	 * Open notes whose file and document stayed apart past `OUT_OF_STEP_MS`.
+	 * Counted as problems, and settled when the editor lets go.
+	 */
+	private outOfStep = new Set<string>();
+	/** A check of an open note waiting for Obsidian's save to land, by path. */
+	private stepChecks = new Map<string, number>();
 	/** Notes being tried again by themselves after a lost connection. */
 	private retries = new Map<string, { attempt: number; timer: number }>();
 	/**
@@ -267,6 +291,7 @@ export class VaultBinding {
 		private readonly conflictLabel = () => `conflict ${new Date().toISOString().slice(0, 10)}`,
 		private readonly seen: SeenTree | null = null,
 		private readonly drawingWriteDelayMs = DRAWING_WRITE_DELAY_MS,
+		private readonly outOfStepMs = OUT_OF_STEP_MS,
 	) {}
 
 	/**
@@ -340,6 +365,8 @@ export class VaultBinding {
 		this.drawingWrites.clear();
 		for (const { timer } of this.retries.values()) window.clearTimeout(timer);
 		this.retries.clear();
+		for (const timer of this.stepChecks.values()) window.clearTimeout(timer);
+		this.stepChecks.clear();
 	}
 
 	/** Wait for everything queued so far; tests and shutdown use it. */
@@ -357,7 +384,9 @@ export class VaultBinding {
 	 * remembering to.
 	 */
 	get problems(): number {
-		return this.failures + this.stuck.size;
+		let apart = 0;
+		for (const path of this.outOfStep) if (!this.stuck.has(path)) apart += 1;
+		return this.failures + this.stuck.size + apart;
 	}
 
 	/**
@@ -366,7 +395,11 @@ export class VaultBinding {
 	 * hundred (odoo-mcp-pro-admin#706). The paths stay on this device.
 	 */
 	get stuckNotes(): Array<{ path: string; reason: string }> {
-		return [...this.stuck].map(([path, reason]) => ({ path, reason }));
+		const notes = [...this.stuck].map(([path, reason]) => ({ path, reason }));
+		for (const path of this.outOfStep) {
+			if (!this.stuck.has(path)) notes.push({ path, reason: OUT_OF_STEP_REASON });
+		}
+		return notes;
 	}
 
 	/**
@@ -376,7 +409,7 @@ export class VaultBinding {
 	 */
 	noteSync(path: string): { stuck: string | null; retrying: boolean; pending: boolean } {
 		return {
-			stuck: this.stuck.get(path) ?? null,
+			stuck: this.stuck.get(path) ?? (this.outOfStep.has(path) ? OUT_OF_STEP_REASON : null),
 			retrying: this.retries.has(path),
 			pending: this.pending.has(path),
 		};
@@ -404,6 +437,12 @@ export class VaultBinding {
 	 * here, or the file to the cloud when it is not.
 	 */
 	retryNote(path: string): Promise<void> {
+		if (this.outOfStep.has(path)) {
+			// Still open: the editor is still bound, so settling now would only
+			// hand it something to write over. Look again; close settles it.
+			const work = this.held.has(path) ? () => this.checkStep(path) : () => this.settleOutOfStep(path);
+			return this.enqueue(work, path);
+		}
 		return this.enqueue(async () => {
 			if ((await this.readNote(path)) !== null) {
 				await this.pushNote(path);
@@ -484,11 +523,13 @@ export class VaultBinding {
 	 */
 	follow(path: string): Promise<void> {
 		const clean = normalize(path);
-		return this.enqueue(async () => {
-			const docId = this.docs.tree().docIdFor(clean);
-			if (!docId || this.noteObservers.has(docId)) return;
-			await this.docs.withNote(docId, async ({ doc }) => this.observeNote(clean, docId, doc));
-		});
+		return this.enqueue(() => this.followNow(clean));
+	}
+
+	private async followNow(clean: string): Promise<void> {
+		const docId = this.docs.tree().docIdFor(clean);
+		if (!docId || this.noteObservers.has(docId)) return;
+		await this.docs.withNote(docId, async ({ doc }) => this.observeNote(clean, docId, doc));
 	}
 
 	/**
@@ -510,13 +551,129 @@ export class VaultBinding {
 	hold(path: string): () => void {
 		const clean = normalize(path);
 		this.held.add(clean);
+		// Watched while held, so a document that moves without the file
+		// following is noticed even for a note this binding never opened.
+		void this.enqueue(async () => {
+			try {
+				await this.followNow(clean);
+			} catch {
+				// Not watching is not a failure: the save event still checks.
+			}
+		}).catch(() => undefined);
 		let released = false;
 		return () => {
 			if (released) return;
 			released = true;
 			this.held.delete(clean);
-			void this.enqueue(() => this.writeFromDocument(clean), clean);
+			window.clearTimeout(this.stepChecks.get(clean));
+			this.stepChecks.delete(clean);
+			// A note that stayed out of step had an editor that was not
+			// showing its document, so the document is not the text to put
+			// over the file: see `settleOutOfStep`.
+			void this.enqueue(
+				() =>
+					this.outOfStep.has(clean)
+						? this.settleOutOfStep(clean)
+						: this.writeFromDocument(clean),
+				clean,
+			);
 		};
+	}
+
+	/**
+	 * Look again, a few saves from now, at whether an open note's file and
+	 * document agree. Called whenever either side of a held note moves; a
+	 * later call pushes the look back, so a person typing is never checked
+	 * mid-sentence.
+	 */
+	private checkStepLater(path: string): void {
+		if (!this.held.has(path)) return;
+		window.clearTimeout(this.stepChecks.get(path));
+		this.stepChecks.set(
+			path,
+			window.setTimeout(() => {
+				this.stepChecks.delete(path);
+				void this.enqueue(() => this.checkStep(path)).catch(() => undefined);
+			}, this.outOfStepMs),
+		);
+	}
+
+	/**
+	 * Whether a held note's file is its document. The document is read off
+	 * the live note, never off the tree's hash: that is the mirror's, it
+	 * follows a flush later (ADR-0009), and an open note is the one place a
+	 * flush behind is the normal state.
+	 */
+	private async checkStep(path: string): Promise<void> {
+		if (!this.held.has(path)) return;
+		const docId = this.docs.tree().docIdFor(path);
+		if (!docId) return;
+		try {
+			await this.docs.withNote(docId, async ({ doc }) => {
+				const fileText = await this.readNote(path);
+				if (fileText === null) return;
+				if (fileText === noteText(doc, path)) {
+					this.outOfStep.delete(path);
+					await this.agree(docId, fileText);
+					return;
+				}
+				this.outOfStep.add(path);
+			});
+		} catch {
+			// A look that could not be taken says nothing about the note, and
+			// counting it would leave a Problem that nothing clears. The next
+			// save or remote change looks again.
+		}
+	}
+
+	/**
+	 * Settle a note that stayed out of step while it was open.
+	 *
+	 * The usual release writes the document over the file, because an editor
+	 * bound to the document has the document on screen and the file is only a
+	 * save behind. That premise is what failed here, and from this side a
+	 * wrong binding (the file is right) and a save that never came (the
+	 * document is right) look exactly alike. So neither side is written over
+	 * the other. If only the file moved since the two last agreed, it goes up
+	 * as a difference (ADR-0010). Otherwise the cloud keeps the path, as it
+	 * does whenever both sides moved, and the file is kept beside it as a
+	 * conflict copy. Nothing is reverted for anybody and nothing is lost.
+	 */
+	private async settleOutOfStep(path: string): Promise<void> {
+		const docId = this.docs.tree().docIdFor(path);
+		if (!docId) {
+			this.outOfStep.delete(path);
+			return;
+		}
+		const copy = await this.docs.withNote(docId, async ({ doc }) => {
+			const fileText = await this.readNote(path);
+			const docText = noteText(doc, path);
+			this.outOfStep.delete(path);
+			if (fileText === null || fileText === docText) {
+				if (fileText !== null) await this.agree(docId, fileText);
+				return null;
+			}
+			const base = this.bases.get(docId);
+			if (
+				!isDrawing(path) &&
+				fileText !== "" &&
+				base !== undefined &&
+				(await hashOf(docText)) === base
+			) {
+				splice(doc.getText(CONTENT), docText, fileText, doc);
+				await this.agree(docId, fileText);
+				return null;
+			}
+			let conflict: string | null = null;
+			if (fileText !== "") {
+				conflict = buildConflictCopyPath(path, this.conflictLabel());
+				await this.files.write(conflict, fileText);
+			}
+			await this.files.write(path, docText);
+			await this.agree(docId, docText);
+			return conflict;
+		});
+		if (copy) await this.pushNote(copy);
 	}
 
 	/**
@@ -594,7 +751,16 @@ export class VaultBinding {
 		if (!docId) return;
 		await this.docs.withNote(docId, async ({ doc }) => {
 			const text = noteText(doc, path);
-			if ((await this.readNote(path)) === text) await this.agree(docId, text);
+			if ((await this.readNote(path)) === text) {
+				this.outOfStep.delete(path);
+				window.clearTimeout(this.stepChecks.get(path));
+				this.stepChecks.delete(path);
+				await this.agree(docId, text);
+				return;
+			}
+			// Apart at a save is normal for a second; apart a few saves
+			// later is not. Look again then.
+			this.checkStepLater(path);
 		});
 	}
 
@@ -907,6 +1073,16 @@ export class VaultBinding {
 
 	private async onFileEvent(event: FileEvent): Promise<void> {
 		const tree = this.docs.tree();
+		if (event.type === "delete" || event.type === "rename") {
+			// An open note that moved or went is not out of step any more
+			// under the name it left.
+			const gone = normalize(event.oldPath ?? event.path);
+			for (const path of [...this.outOfStep]) {
+				if (path === gone || path.startsWith(`${gone}/`)) this.outOfStep.delete(path);
+			}
+			window.clearTimeout(this.stepChecks.get(gone));
+			this.stepChecks.delete(gone);
+		}
 		if (event.type === "rename" && event.oldPath) {
 			const from = normalize(event.oldPath);
 			if (tree.docIdFor(from) !== undefined) {
@@ -1222,8 +1398,14 @@ export class VaultBinding {
 		const write = (text: string) => {
 			void this.enqueue(async () => {
 				const current = this.docs.tree().pathFor(docId) ?? path;
-				// An open editor or drawing already has this change and owns the file.
-				if (this.held.has(current) || this.drawingsOpen.has(current)) return;
+				// An open editor or drawing already has this change and owns the
+				// file. Its save should follow within a second or two; whether
+				// it did is looked at once things go quiet.
+				if (this.held.has(current)) {
+					this.checkStepLater(current);
+					return;
+				}
+				if (this.drawingsOpen.has(current)) return;
 				const fileText = await this.readNote(current);
 				if (fileText === text) {
 					await this.agree(docId, text);
