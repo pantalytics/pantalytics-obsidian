@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Edit card** on a Kanban board edits that one card again. With live editing on, the card showed the whole board's markdown, frontmatter and all.
 - The corner no longer shows `↓ 1` forever when a download fails or never answers. A download now gives up after a minute and is tried again twice. If it still does not arrive, it leaves the count, the corner says **Problem**, and the failure is reported to us.
 - Clearer messages. Errors now say what went wrong and what to do, for example *Upload failed. Try again.* instead of *The upload did not land.*, and *Offline. Changes sync when you are back online.* instead of *Pantalytics is out of reach.*
 - Updating the plugin no longer shows an error. An update stops the running version while it may still be connecting, and that used to be reported as a failure. If sync really cannot start, the message now reads: *Sync could not start. Go to Settings → Pantalytics and choose Try again.*

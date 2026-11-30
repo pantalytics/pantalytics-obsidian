@@ -424,6 +424,50 @@ describe("two and three people in one open note, in real editors", () => {
 		wrapper.remove();
 	});
 
+	it("a Kanban card being edited keeps its own text, and the note stays the note", async () => {
+		// The Kanban plugin edits a card in an editor of its own inside the
+		// board, showing the board's file. Bound to the note, Edit card opened
+		// the whole board's markdown in the card (measured 2026-11-30).
+		const rutger = room.join("Rutger");
+		await tick();
+		const board = document.body.appendChild(make("div", { cls: "kanban-plugin" }));
+		const card = new EditorView({
+			state: EditorState.create({ doc: "Dak reparatie", extensions: editing(rutger.source) }),
+			parent: board.appendChild(make("div", { cls: "kanban-plugin__item-input-wrapper" })),
+		});
+		await tick();
+
+		expect(card.state.doc.toString()).toBe("Dak reparatie");
+		expect(room.note).toBe(NOTE);
+		card.destroy();
+		board.remove();
+	});
+
+	it("a Kanban card saved and taken off the board is still not the note", async () => {
+		// On save Kanban takes the card's editor off the board before its last
+		// update. Out of the board, it looked like the note again, got bound,
+		// and from then on the board's saves never reached the cloud
+		// (measured in a real Obsidian with Kanban 2.0.51, 2026-11-30).
+		const rutger = room.join("Rutger");
+		await tick();
+		const board = document.body.appendChild(make("div", { cls: "kanban-plugin" }));
+		const card = new EditorView({
+			state: EditorState.create({ doc: "Dak reparatie", extensions: editing(rutger.source) }),
+			parent: board,
+		});
+		await tick();
+		card.dispatch({ changes: { from: 13, insert: " (gebeld)" } });
+		await tick();
+		card.dom.remove();
+		card.dispatch({ changes: { from: 0, insert: "x" } });
+		await tick();
+
+		expect(card.state.doc.toString()).toBe("xDak reparatie (gebeld)");
+		expect(room.note).toBe(NOTE);
+		card.destroy();
+		board.remove();
+	});
+
 	it("a remote change lands in an editor without moving its own caret", async () => {
 		const rutger = room.join("Rutger");
 		const daniel = room.join("Daniel");
