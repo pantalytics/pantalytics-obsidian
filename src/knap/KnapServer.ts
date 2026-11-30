@@ -132,7 +132,7 @@ export class KnapServer {
 		}
 		const body = (await response.json()) as { token?: string };
 		if (!body.token) {
-			throw new KnapServerError("The server answered without a token.", response.status);
+			throw new KnapServerError("Sign-in failed. Try again.", response.status);
 		}
 		return body.token;
 	}
@@ -152,7 +152,7 @@ export class KnapServer {
 			headers: { Authorization: `Bearer ${token}` },
 		});
 		if (!response.ok && response.status !== 401) {
-			throw new KnapServerError("The sign-out did not land.", response.status);
+			throw new KnapServerError("Sign-out failed. Try again.", response.status);
 		}
 	}
 
@@ -173,10 +173,10 @@ export class KnapServer {
 			headers: { Authorization: `Bearer ${token}` },
 		});
 		if (response.status === 401) {
-			throw new KnapServerError("Not signed in any more. Sign in again.", 401);
+			throw new KnapServerError("You are signed out. Sign in again.", 401);
 		}
 		if (!response.ok) {
-			throw new KnapServerError("The server did not answer.", response.status);
+			throw new KnapServerError("Pantalytics did not answer. Try again in a minute.", response.status);
 		}
 		const body = (await response.json()) as { subject?: string; email?: string };
 		return { subject: body.subject ?? "", email: body.email ?? "" };
@@ -195,7 +195,7 @@ export class KnapServer {
 			body: JSON.stringify({ vault_id: vaultId, path, on: true }),
 		});
 		if (response.status === 401) {
-			throw new KnapServerError("Not signed in any more. Sign in again.", 401);
+			throw new KnapServerError("You are signed out. Sign in again.", 401);
 		}
 		let body: { link?: string; error?: string } = {};
 		try {
@@ -204,7 +204,7 @@ export class KnapServer {
 			// No JSON is the server not answering, said below.
 		}
 		if (!response.ok || !body.link) {
-			throw new KnapServerError(body.error ?? "The server did not answer.", response.status);
+			throw new KnapServerError(body.error ?? "Pantalytics did not answer. Try again in a minute.", response.status);
 		}
 		return body.link;
 	}
@@ -242,7 +242,7 @@ export class KnapServer {
 			{ headers: { Authorization: `Bearer ${token}` } },
 		);
 		if (response.status === 404) {
-			throw new KnapServerError("This version is no longer there.", 404);
+			throw new KnapServerError("This version no longer exists.", 404);
 		}
 		this.refuse(response, "This version did not load.");
 		return (await response.json()) as VersionText;
@@ -266,7 +266,7 @@ export class KnapServer {
 			{ method: "POST", headers: { Authorization: `Bearer ${token}` } },
 		);
 		if (response.status === 404) {
-			throw new KnapServerError("This version is no longer there.", 404);
+			throw new KnapServerError("This version no longer exists.", 404);
 		}
 		this.refuse(response, "The restore did not go through. Nothing was changed.");
 		return (await response.json()) as { path: string; doc_id: string; revived: boolean };
@@ -279,7 +279,7 @@ export class KnapServer {
 	/** Throw for a 401 or any other refusal; return quietly on a 2xx. */
 	private refuse(response: HttpAnswer, otherwise: string): void {
 		if (response.status === 401) {
-			throw new KnapServerError("Not signed in any more. Sign in again.", 401);
+			throw new KnapServerError("You are signed out. Sign in again.", 401);
 		}
 		if (!response.ok) {
 			throw new KnapServerError(otherwise, response.status);
@@ -292,10 +292,10 @@ export class KnapServer {
 			headers: { Authorization: `Bearer ${token}` },
 		});
 		if (response.status === 401) {
-			throw new KnapServerError("Not signed in any more. Sign in again.", 401);
+			throw new KnapServerError("You are signed out. Sign in again.", 401);
 		}
 		if (!response.ok) {
-			throw new KnapServerError("The server did not answer.", response.status);
+			throw new KnapServerError("Pantalytics did not answer. Try again in a minute.", response.status);
 		}
 		const body = (await response.json()) as {
 			vaults: { id: string; name: string; syncSettings?: boolean }[];
@@ -330,7 +330,7 @@ export class KnapServer {
 			headers: { Authorization: `Bearer ${token}` },
 		});
 		if (!response.ok) {
-			throw new KnapServerError("The server did not say what it accepts.", response.status);
+			throw new KnapServerError("Pantalytics sent an unexpected answer. Try again later.", response.status);
 		}
 		const body = (await response.json()) as {
 			max_attachment_bytes: number;
@@ -369,7 +369,7 @@ export class KnapServer {
 					507,
 				);
 			}
-			throw new KnapServerError("The upload did not land.", response.status);
+			throw new KnapServerError("Upload failed. Try again.", response.status);
 		}
 		return (await response.json()) as { sha256: string; size: number };
 	}
@@ -379,7 +379,7 @@ export class KnapServer {
 			headers: { Authorization: `Bearer ${token}` },
 		});
 		if (!response.ok) {
-			throw new KnapServerError("No file at that path.", response.status);
+			throw new KnapServerError("File not found.", response.status);
 		}
 		return await response.arrayBuffer();
 	}
@@ -390,7 +390,7 @@ export class KnapServer {
 			headers: { Authorization: `Bearer ${token}` },
 		});
 		if (!response.ok && response.status !== 404) {
-			throw new KnapServerError("The delete did not land.", response.status);
+			throw new KnapServerError("Delete failed. Try again.", response.status);
 		}
 	}
 

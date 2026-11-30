@@ -743,11 +743,11 @@ describe("the pass at start", () => {
 
 describe("the sign-out notice", () => {
 	it("says nothing was deleted when the server heard it", () => {
-		expect(signOutNotice(true)).toContain("Nothing was deleted");
+		expect(signOutNotice(true)).toContain("No notes were deleted");
 	});
 
 	it("admits the token may still be live when it did not", () => {
-		expect(signOutNotice(false)).toContain("may still count this device");
+		expect(signOutNotice(false)).toContain("may still list this device");
 	});
 });
 

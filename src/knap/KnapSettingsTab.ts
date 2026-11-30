@@ -62,8 +62,8 @@ import {
  */
 export function signOutNotice(endedRemotely: boolean): string {
 	return endedRemotely
-		? "Signed out. Nothing was deleted, anywhere."
-		: "Signed out here only. Pantalytics could not be reached, so it may still count this device as signed in.";
+		? "Signed out. No notes were deleted."
+		: "Signed out on this device. Pantalytics was offline, so it may still list this device as signed in.";
 }
 
 /** The last row, and the only one that is there whatever the vault is doing. */
@@ -299,7 +299,7 @@ export class KnapSettingsTab extends PluginSettingTab {
 							void this.actions
 								.signIn()
 								.then(() => {
-									new Notice("Signed in. Now link this vault.");
+									new Notice("Signed in. Link this vault to start syncing.");
 									this.display();
 								})
 								.catch((error: Error) => new Notice(error.message));
@@ -342,7 +342,7 @@ export class KnapSettingsTab extends PluginSettingTab {
 			vault.addButton((button) =>
 				button.setButtonText("Unlink").onClick(() => {
 					void this.sync.unlink().then(() => {
-						new Notice("Unlinked. Nothing was deleted, anywhere.");
+						new Notice("Vault unlinked. No notes were deleted.");
 						this.display();
 					});
 				}),

@@ -108,14 +108,14 @@ class MemoryTransport implements AttachmentTransport {
 	async download(path: string): Promise<ArrayBuffer> {
 		this.downloads++;
 		const found = this.stored.get(path);
-		if (!found) throw new Error("No file at that path.");
+		if (!found) throw new Error("File not found.");
 		return found;
 	}
 	async remove(path: string): Promise<void> {
 		this.stored.delete(path);
 	}
 	async limits(): Promise<AttachmentLimits> {
-		if (this.limitsFail) throw new Error("The server did not say what it accepts.");
+		if (this.limitsFail) throw new Error("Pantalytics sent an unexpected answer. Try again later.");
 		return this.limitsValue;
 	}
 }

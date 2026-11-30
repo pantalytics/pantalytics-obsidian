@@ -91,12 +91,12 @@ describe("KnapServer", () => {
 			.toBeUndefined();
 	});
 
-	it("says the sign out did not land when the server breaks", async () => {
+	it("says the sign-out failed when the server breaks", async () => {
 		const { fetchFn } = fakeFetch({
 			"/auth/plugin/signout": () => new Response("{}", { status: 500 }),
 		});
 		const server = new KnapServer("https://knap.test", fetchFn);
-		await expect(server.signOut("knap_abc")).rejects.toThrow(/did not land/);
+		await expect(server.signOut("knap_abc")).rejects.toThrow(/Sign-out failed/);
 	});
 
 	it("lists vaults in the plugin's shape", async () => {
@@ -204,11 +204,11 @@ describe("KnapServer", () => {
 	it("keeps a full vault and an oversized file apart in what it says", async () => {
 		// Both come back from the same route, and they are different problems
 		// with different answers: one file to leave behind, or a vault to
-		// clear out. "The upload did not land" is neither of them.
+		// clear out. "Upload failed" is neither of them.
 		const cases: [number, RegExp][] = [
 			[413, /larger than the cloud vault takes/],
 			[507, /vault is full/],
-			[500, /did not land/],
+			[500, /Upload failed/],
 		];
 		for (const [status, expected] of cases) {
 			const server = new KnapServer(
@@ -268,7 +268,7 @@ describe("KnapServer", () => {
 		const server = new KnapServer("https://knap.test", fetchFn);
 		expect((await server.version("tok", "v1", "v9")).text).toBe("old");
 		expect(calls[0].init?.method).toBeUndefined();
-		await expect(server.version("tok", "v1", "gone")).rejects.toThrow(/no longer there/);
+		await expect(server.version("tok", "v1", "gone")).rejects.toThrow(/no longer exists/);
 	});
 
 	it("restores on the server with a POST, and says when it did not", async () => {
@@ -288,6 +288,6 @@ describe("KnapServer", () => {
 		});
 		expect(calls[0].init?.method).toBe("POST");
 		await expect(server.restore("tok", "v1", "v8")).rejects.toThrow(/Nothing was changed/);
-		await expect(server.restore("tok", "v1", "v7")).rejects.toThrow(/no longer there/);
+		await expect(server.restore("tok", "v1", "v7")).rejects.toThrow(/no longer exists/);
 	});
 });

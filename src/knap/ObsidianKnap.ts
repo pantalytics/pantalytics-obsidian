@@ -88,9 +88,9 @@ export function vaultChoices(vaults: CloudVault[], query: string): VaultChoice[]
 export function pickerPlaceholder(state: "loading" | "ready" | "failed"): string {
 	switch (state) {
 		case "loading":
-			return "Asking Pantalytics...";
+			return "Loading vaults...";
 		case "failed":
-			return "Could not reach Pantalytics. Your notes are safe here.";
+			return "Could not reach Pantalytics. Check your connection and try again.";
 		default:
 			return "Search cloud vaults...";
 	}
@@ -197,9 +197,8 @@ export function registerKnapBeta(host: KnapHost): KnapSync | null {
 		// themselves, so it is said rather than discovered (ADR-0099).
 		onAdopted: (cloudVaultName) =>
 			new Notice(
-				`This device now uses ${cloudVaultName}'s settings: its theme, ` +
-					"hotkeys and plugins. Your notes were not touched. Plugins that " +
-					"arrived start the next time you open Obsidian.",
+				`Settings from ${cloudVaultName} applied: theme, hotkeys and plugins. ` +
+					"New plugins start after you restart Obsidian.",
 				0,
 			),
 		// The server had a problem with something in this vault (ADR-0095).
@@ -216,9 +215,8 @@ export function registerKnapBeta(host: KnapHost): KnapSync | null {
 		// answer is that they did not go anywhere.
 		onLostVault: (vaultName) =>
 			new Notice(
-				`This vault has stopped syncing with ${vaultName}. Your notes are ` +
-					`all still here. Ask whoever looks after ${vaultName} to add you ` +
-					`again, or unlink in settings.`,
+				`Sync stopped: you no longer have access to ${vaultName}. ` +
+					`Ask its administrator to add you again, or unlink this vault in Settings.`,
 				0,
 			),
 		config: new ObsidianConfigStore(host.app),
@@ -285,8 +283,8 @@ export function registerKnapBeta(host: KnapHost): KnapSync | null {
 								if (step === "linked" && !settled) {
 									settled = true;
 									new Notice(
-										`Linked. This vault now syncs with ${vault.name}. ` +
-											"Leave Obsidian open while it fills up.",
+										`Vault linked to ${vault.name}. ` +
+											"Keep Obsidian open until the first sync finishes.",
 									);
 									resolve();
 								}
@@ -312,7 +310,7 @@ export function registerKnapBeta(host: KnapHost): KnapSync | null {
 					// panel that knows about these vaults is served by the
 					// process the plugin already talks to (ADR-0073).
 					window.open(dashboardUrl(serverUrl));
-					new Notice("Make one in your browser, then choose it here.");
+					new Notice("Create the vault in your browser, then choose it here.");
 					resolve();
 				},
 			).open();
@@ -336,7 +334,7 @@ export function registerKnapBeta(host: KnapHost): KnapSync | null {
 			.noteLink(linked.token, linked.cloudVaultId, file.path)
 			.then(async (link) => {
 				await navigator.clipboard.writeText(link);
-				new Notice("Read-only link copied. Anybody with it can read this note.");
+				new Notice("Read-only link copied. Anyone with the link can read this note.");
 			})
 			.catch((error: Error) => new Notice(error.message));
 	};
@@ -394,7 +392,7 @@ export function registerKnapBeta(host: KnapHost): KnapSync | null {
 			}
 			drawingLatency.start();
 			new Notice(
-				"Measuring drawing speed. Draw here with the same drawing open on another device. The numbers go to Pantalytics, without anything from your notes.",
+				"Measuring drawing speed. Draw with the same drawing open on another device. Only timings are sent to Pantalytics, no note content.",
 			);
 		},
 	});
@@ -415,7 +413,7 @@ export function registerKnapBeta(host: KnapHost): KnapSync | null {
 			// used to be dropped in silence, which reads exactly like the
 			// plugin being broken -- the browser said it worked and Obsidian
 			// said nothing at all.
-			new Notice("That sign-in did not start here. Run sign in (beta) and try again.");
+			new Notice("Sign-in failed because it was started on another device. Start it again from this device.");
 		}
 	});
 
@@ -424,7 +422,7 @@ export function registerKnapBeta(host: KnapHost): KnapSync | null {
 		name: "Sign in (beta)",
 		callback: () => {
 			signIn()
-				.then(() => new Notice("Signed in. Now link this vault."))
+				.then(() => new Notice("Signed in. Link this vault to start syncing."))
 				.catch((error: Error) => new Notice(error.message));
 		},
 	});
@@ -451,7 +449,7 @@ export function registerKnapBeta(host: KnapHost): KnapSync | null {
 		id: "knap-beta-unlink",
 		name: "Unlink from the cloud vault (beta)",
 		callback: () => {
-			void sync.unlink().then(() => new Notice("Unlinked. Nothing was deleted, anywhere."));
+			void sync.unlink().then(() => new Notice("Vault unlinked. No notes were deleted."));
 		},
 	});
 

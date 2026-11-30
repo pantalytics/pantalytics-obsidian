@@ -82,7 +82,7 @@ class MemoryTransport implements ConfigTransport {
 	}
 	async download(path: string): Promise<ArrayBuffer> {
 		const found = this.stored.get(path);
-		if (!found) throw new Error("No file at that path.");
+		if (!found) throw new Error("File not found.");
 		return found;
 	}
 	async remove(path: string): Promise<void> {
