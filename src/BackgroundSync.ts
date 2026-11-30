@@ -29,6 +29,30 @@ export interface QueueItem {
 	doc: Document | Canvas | SyncFile;
 	status: "pending" | "running" | "completed" | "failed";
 	sharedFolder: SharedFolder;
+	/** Download attempts that failed or timed out so far (#217). */
+	attempts?: number;
+}
+
+/**
+ * How long one download may take before it counts as failed (#217).
+ *
+ * `requestUrl` and `SyncFile.pull` carry no timeout of their own, so a request
+ * that never answered held its slot, and the count in the corner, until
+ * Obsidian restarted. A minute is long for one note or attachment and short
+ * next to forever.
+ */
+export const DOWNLOAD_TIMEOUT_MS = 60_000;
+/** Tries per download before it is reported and left out of the backlog. */
+export const DOWNLOAD_ATTEMPTS = 3;
+/** Wait before a retry, times the attempt number: 5s, then 10s. */
+export const DOWNLOAD_RETRY_MS = 5_000;
+
+/** Raised when a download did not answer within `DOWNLOAD_TIMEOUT_MS`. */
+export class DownloadTimeoutError extends Error {
+	constructor() {
+		super(`Download did not answer within ${DOWNLOAD_TIMEOUT_MS / 1000}s`);
+		this.name = "DownloadTimeoutError";
+	}
 }
 
 export interface SyncGroup {
@@ -40,6 +64,12 @@ export interface SyncGroup {
 	syncs: number;
 	completedDownloads: number;
 	completedSyncs: number;
+	/**
+	 * Downloads that failed every attempt (#217). They are out of the backlog,
+	 * so `owed()` stops counting them, and they are what makes the corner say
+	 * Problem rather than wait on them forever.
+	 */
+	failedDownloads?: number;
 }
 
 export interface SyncProgress {
@@ -68,6 +98,8 @@ export interface FolderWork {
 	total: number;
 	/** How many of them came back with a body actually written. */
 	completed: number;
+	/** Downloads that were given up on after every retry (#217). */
+	failed?: number;
 }
 
 export class BackgroundSync extends HasLogging {
@@ -86,6 +118,8 @@ export class BackgroundSync extends HasLogging {
 	private isPaused = true;
 	private inProgressSyncs = new Set<string>();
 	private inProgressDownloads = new Set<string>();
+	/** Downloads given up on, so a later success can take them off the count. */
+	private gaveUpDownloads = new Set<string>();
 	private syncCompletionCallbacks = new Map<
 		string,
 		{
@@ -249,7 +283,11 @@ export class BackgroundSync extends HasLogging {
 		if (!group) {
 			return { total: 0, completed: 0 };
 		}
-		return { total: group.total, completed: group.completed };
+		return {
+			total: group.total,
+			completed: group.completed,
+			failed: group.failedDownloads ?? 0,
+		};
 	}
 
 	getAllGroupsProgress(): GroupProgress[] {
@@ -471,47 +509,15 @@ export class BackgroundSync extends HasLogging {
 					downloadPromise = this.getDocument(item.doc);
 				}
 
-				downloadPromise
-					.then(() => {
-						item.status = "completed";
-
-						const callback = this.downloadCompletionCallbacks.get(item.guid);
-						if (callback) {
-							callback.resolve();
-							this.downloadCompletionCallbacks.delete(item.guid);
-						}
-
-						const group = this.syncGroups.get(item.sharedFolder);
-						if (group) {
-							group.completedDownloads++;
-							group.completed++;
-							if (group.completed === group.total) {
-								group.status = "completed";
-							}
-							this.syncGroups.set(item.sharedFolder, group);
-						}
-					})
+				let retrying = false;
+				this.withDownloadTimeout(downloadPromise)
+					.then(() => this.downloadSucceeded(item))
 					.catch((error: unknown) => {
-						item.status = "failed";
-
-						const callback = this.downloadCompletionCallbacks.get(item.guid);
-						if (callback) {
-							callback.reject(
-								error instanceof Error ? error : new Error(String(error)),
-							);
-							this.downloadCompletionCallbacks.delete(item.guid);
-						}
-
-						const group = this.syncGroups.get(item.sharedFolder);
-						if (group) {
-							group.status = "failed";
-							this.syncGroups.set(item.sharedFolder, group);
-						}
-						this.error("[processDownloadQueue]", error);
+						retrying = this.downloadFailed(item, error);
 					})
 					.finally(() => {
 						this.activeDownloads.delete(item);
-						this.inProgressDownloads.delete(item.guid);
+						if (!retrying) this.inProgressDownloads.delete(item.guid);
 
 						// Unwind the call stack before checking for more work
 						this.timeProvider.setTimeout(() => {
@@ -519,29 +525,104 @@ export class BackgroundSync extends HasLogging {
 						}, 0);
 					});
 			} catch (error: unknown) {
-				item.status = "failed";
-
-				const callback = this.downloadCompletionCallbacks.get(item.guid);
-				if (callback) {
-					callback.reject(
-						error instanceof Error ? error : new Error(String(error)),
-					);
-					this.downloadCompletionCallbacks.delete(item.guid);
-				}
-
-				const group = this.syncGroups.get(item.sharedFolder);
-				if (group) {
-					this.error("[Download Startup Failed]", error);
-					group.status = "failed";
-					this.syncGroups.set(item.sharedFolder, group);
-				}
-
+				this.error("[Download Startup Failed]", error);
+				const retrying = this.downloadFailed(item, error);
 				this.activeDownloads.delete(item);
-				this.inProgressDownloads.delete(item.guid);
+				if (!retrying) this.inProgressDownloads.delete(item.guid);
 			}
 		}
 
 		this.isProcessingDownloads = false;
+	}
+
+	/**
+	 * The download, or a rejection once it has taken `DOWNLOAD_TIMEOUT_MS`.
+	 * The request itself cannot be cancelled; whatever it answers after the
+	 * deadline is ignored.
+	 */
+	private withDownloadTimeout<T>(promise: Promise<T>): Promise<T> {
+		let timer: number | undefined;
+		const timeout = new Promise<never>((_, reject) => {
+			timer = this.timeProvider.setTimeout(
+				() => reject(new DownloadTimeoutError()),
+				DOWNLOAD_TIMEOUT_MS,
+			);
+		});
+		return Promise.race([promise, timeout]).finally(() => {
+			if (timer !== undefined) this.timeProvider.clearTimeout?.(timer);
+		});
+	}
+
+	private downloadSucceeded(item: QueueItem): void {
+		item.status = "completed";
+
+		const callback = this.downloadCompletionCallbacks.get(item.guid);
+		if (callback) {
+			callback.resolve();
+			this.downloadCompletionCallbacks.delete(item.guid);
+		}
+
+		const group = this.syncGroups.get(item.sharedFolder);
+		if (group) {
+			// A note given up on earlier and fetched now is no longer a problem.
+			if (this.gaveUpDownloads.delete(item.guid) && group.failedDownloads) {
+				group.failedDownloads--;
+			}
+			group.completedDownloads++;
+			group.completed++;
+			if (group.completed === group.total) {
+				group.status = "completed";
+			}
+			this.syncGroups.set(item.sharedFolder, group);
+		}
+	}
+
+	/**
+	 * A download failed or timed out (#217). It goes back on the queue after a
+	 * short wait until it has had `DOWNLOAD_ATTEMPTS` tries; after that it is
+	 * reported as a fault, counted as failed rather than owed, and its waiting
+	 * caller is released with the error. Before this a failure was neither
+	 * done nor retried, and the corner said `↓ 1` until a restart.
+	 *
+	 * @returns true when the item was scheduled for another try
+	 */
+	private downloadFailed(item: QueueItem, error: unknown): boolean {
+		item.attempts = (item.attempts ?? 0) + 1;
+		if (item.attempts < DOWNLOAD_ATTEMPTS) {
+			item.status = "pending";
+			this.warn(
+				`[processDownloadQueue] attempt ${item.attempts} of ${DOWNLOAD_ATTEMPTS} failed, retrying`,
+				item.path,
+				error,
+			);
+			this.timeProvider.setTimeout(() => {
+				this.downloadQueue.push(item);
+				this.downloadQueue.sort(this.order);
+				void this.processDownloadQueue();
+			}, DOWNLOAD_RETRY_MS * item.attempts);
+			return true;
+		}
+
+		item.status = "failed";
+		this.error("[processDownloadQueue] gave up after retries", item.path, error);
+		reportFault("sync", error);
+
+		const callback = this.downloadCompletionCallbacks.get(item.guid);
+		if (callback) {
+			callback.reject(error instanceof Error ? error : new Error(String(error)));
+			this.downloadCompletionCallbacks.delete(item.guid);
+		}
+
+		const group = this.syncGroups.get(item.sharedFolder);
+		if (group) {
+			if (!this.gaveUpDownloads.has(item.guid)) {
+				group.failedDownloads = (group.failedDownloads ?? 0) + 1;
+				this.gaveUpDownloads.add(item.guid);
+			}
+			group.status = "failed";
+			this.syncGroups.set(item.sharedFolder, group);
+		}
+		return false;
 	}
 
 	/**
