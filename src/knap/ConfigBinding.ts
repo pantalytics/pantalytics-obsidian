@@ -24,7 +24,8 @@
  *   in `configPaths.ts` are the whole of what stays personal.
  * - **`manifest.json` goes last** when a plugin folder arrives, so a folder
  *   whose `main.js` is still in flight is not a plugin that half exists.
- * - **Nothing is enabled here.** A plugin that arrives is on disk and in the
+ * - **A synced plugin list takes effect at the next start of Obsidian.** This
+ *   binding never turns a plugin on or off. A plugin that arrives is on disk and in the
  *   roster; Obsidian starts it at the next start, from `community-plugins.json`
  *   which travelled with it. Obsidian Sync needs a restart for community
  *   plugins too, and running somebody else's code the instant it lands is a

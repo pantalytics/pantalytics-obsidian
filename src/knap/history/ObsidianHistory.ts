@@ -191,8 +191,13 @@ export function followHistory(host: Plugin, sync: KnapSync): NoteHistoryUi {
 /**
  * The corner's icon on a phone, in each note's header: the same mark, in the
  * same colour as the vault's state, and a tap opens the same panel as a sheet.
+ *
+ * The icons go when the plugin stops. Obsidian does not take a view's actions
+ * away on unload, so after an update or a reload the old icon stayed in every
+ * open note, beside the new one, and a tap on it reached a plugin that had
+ * stopped: nothing happened (seen on a phone, 2026-11-30).
  */
-function headerActions(host: Plugin, service: HistoryService, open: (evt: MouseEvent) => void): void {
+export function headerActions(host: Plugin, service: HistoryService, open: (evt: MouseEvent) => void): void {
 	const sync = service.sync;
 	const done = new WeakSet<MarkdownView>();
 	let icons: HTMLElement[] = [];
@@ -217,6 +222,10 @@ function headerActions(host: Plugin, service: HistoryService, open: (evt: MouseE
 		}
 		paint();
 	};
+	host.register(() => {
+		for (const icon of icons) icon.remove();
+		icons = [];
+	});
 	host.registerEvent(host.app.workspace.on("layout-change", add));
 	host.app.workspace.onLayoutReady(add);
 	host.registerInterval(window.setInterval(paint, 1000));

@@ -110,6 +110,13 @@ export class TFolder {
 
 export class Vault {}
 
+/** Enough of a view for code that extends or checks one. */
+export class ItemView {
+	constructor(public leaf: unknown = null) {}
+}
+
+export class MarkdownView extends ItemView {}
+
 /** Records every Notice construction so tests can assert on it. Reset with noticeMock.mockClear(). */
 export const noticeMock = jest.fn<(message: string, timeout?: number) => void>();
 
