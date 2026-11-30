@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- On a phone, the Pantalytics icon in a note's header works again after the plugin updates or restarts. The old icon used to stay behind next to the new one, and tapping it did nothing.
 - The notes you have open sync first. When a whole vault is catching up, a note on screen used to wait its turn, and a note in the top folder of the vault came last of all. Now it goes to the front, including one you open halfway through.
 - The Pantalytics icon in the corner of the window opens a small panel in two parts. The top says how your vault is: **Up to date**, **Uploading** with how many are left, or **Offline** and since when. Under **Problem** it says how many changes did not sync, with **Try again**. The bottom is about the note you have open: **Synced**, **Not synced yet**, **Only on this device**, or **Could not sync** with the reason and **Try again** for that one note. Below that are who changed it last, when it was created, and **Version history**. On a phone, the icon in the note's header opens the same panel from the bottom of the screen.
 - **Close** on a version, and a finished **Restore**, take you back to the note itself. Obsidian used to jump to whichever tab sat next to the version, often a different note.
