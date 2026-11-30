@@ -407,7 +407,7 @@ export class KnapVaultClient {
 		const existing = this.open.get(docId);
 		if (existing) return existing;
 		if (this.destroyed) {
-			throw new Error("This vault is not linked any more.");
+			throw new Error("This vault is no longer linked.");
 		}
 
 		const doc = new Y.Doc();

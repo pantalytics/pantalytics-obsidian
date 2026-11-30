@@ -183,7 +183,7 @@ export class VersionView extends ItemView {
 		if (button.disabled === (this.restoring || !reachable) && this.restoreTip === reachable) return;
 		button.disabled = this.restoring || !reachable;
 		this.restoreTip = reachable;
-		setTooltip(wrap, reachable ? "" : "Restore needs a connection.");
+		setTooltip(wrap, reachable ? "" : "Could not restore while offline. Try again when you are online.");
 	}
 
 	/**
@@ -226,10 +226,10 @@ export class VersionView extends ItemView {
 		this.paintRestore();
 		try {
 			await this.service.restore(version.id, state.path);
-			new Notice("Restored");
+			new Notice("Version restored");
 			await this.backToNote();
 		} catch (error) {
-			new Notice(failureText(error, "Restore needs a connection."));
+			new Notice(failureText(error, "Could not restore while offline. Try again when you are online."));
 		} finally {
 			this.restoring = false;
 			this.paintRestore();

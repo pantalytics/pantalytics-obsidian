@@ -65,7 +65,7 @@ export class SignInFlow {
 
 		const code = params.code ?? "";
 		if (!code) {
-			pending.reject(new Error("The sign-in came back without a code. Try again."));
+			pending.reject(new Error("Sign-in failed. Try again."));
 			return true;
 		}
 		this.server

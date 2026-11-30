@@ -61,7 +61,7 @@ describe("SignInFlow", () => {
 		const flow = new SignInFlow(serverWhereCode("c-3"), "Laptop");
 		const promise = flow.begin(() => undefined);
 		flow.handleDeepLink({});
-		await expect(promise).rejects.toThrow(/without a code/);
+		await expect(promise).rejects.toThrow(/Sign-in failed/);
 	});
 });
 

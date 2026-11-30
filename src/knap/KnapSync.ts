@@ -477,7 +477,7 @@ export class KnapSync {
 	 */
 	async signOut(): Promise<{ endedRemotely: boolean }> {
 		this.stop();
-		this.flow.cancel(new Error("Signed out before this sign-in finished."));
+		this.flow.cancel(new Error("You signed out before sign-in finished."));
 		await this.forgetSeen();
 		const stored = this.options.load();
 		let endedRemotely = true;

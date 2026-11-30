@@ -442,7 +442,7 @@ export default class Live extends Plugin {
 		} catch (error) {
 			this.knapSync = null;
 			console.error("[Pantalytics] the beta layer failed to start", error);
-			new Notice("Pantalytics: the beta layer failed to start. The rest of the plugin is fine.");
+			new Notice("Pantalytics sync could not start. Restart Obsidian to try again.");
 		}
 
 		// Migrate relay-onprem settings from legacy single-server format to multi-server
@@ -1111,9 +1111,9 @@ export default class Live extends Plugin {
 				[DOWNLOADING]: "Your vault is downloading.",
 				[UP_TO_DATE]: "Your vault is up to date.",
 				[PAUSED]: "Sync is paused on this device.",
-				[OFFLINE]: "Pantalytics is out of reach. Your notes are safe here.",
+				[OFFLINE]: "Offline. Changes sync when you are back online.",
 				[SIGNED_OUT]: "Sign in to resume sync.",
-				[PROBLEM]: "Something could not sync. Open Pantalytics in settings.",
+				[PROBLEM]: "Some changes did not sync. Go to Settings → Pantalytics to try again.",
 			};
 			new Notice(`Pantalytics updated to ${current}. ${lines[reading.word]}`);
 		}, 3000);
