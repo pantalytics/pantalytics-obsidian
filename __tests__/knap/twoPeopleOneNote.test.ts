@@ -230,7 +230,13 @@ describe("two people in one open note, through the whole plugin", () => {
 		daniel.view.destroy();
 		await until(() => caretNames(rutger).length === 0, "Daniel's caret gone");
 		rutger.view.destroy();
-		await wait(50);
+		// Writing the file after an editor closes takes its own turn of the
+		// event loop; on a busy CI runner a fixed 50 ms was not always it.
+		await until(
+			() =>
+				rutger.files.map.get(PATH) === server() && daniel.files.map.get(PATH) === server(),
+			"both files equal to the server",
+		);
 		expect(rutger.files.map.get(PATH)).toBe(server());
 		expect(daniel.files.map.get(PATH)).toBe(server());
 		expect(conflicts(rutger)).toEqual([]);
