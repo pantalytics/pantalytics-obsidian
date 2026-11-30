@@ -1668,6 +1668,7 @@ export default class Live extends Plugin {
 					completed: work.completed,
 					listed: inbound.listed,
 					missing: inbound.missing,
+					stuck: work.failed ?? 0,
 				};
 			}),
 			this.vaultHeld,

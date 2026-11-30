@@ -95,11 +95,17 @@ export function owed(group?: {
 	downloads: number;
 	completedSyncs: number;
 	completedDownloads: number;
+	failedDownloads?: number;
 }): { up: number; down: number } {
 	if (!group) return { up: 0, down: 0 };
 	return {
 		up: Math.max(0, group.syncs - group.completedSyncs),
-		down: Math.max(0, group.downloads - group.completedDownloads),
+		// A download given up on after its retries is a problem, not a debt:
+		// counting it here is how the corner said `↓ 1` forever (#217).
+		down: Math.max(
+			0,
+			group.downloads - group.completedDownloads - (group.failedDownloads ?? 0),
+		),
 	};
 }
 
