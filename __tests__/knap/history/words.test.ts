@@ -9,10 +9,9 @@ import {
 	ago,
 	createdAt,
 	dayLabel,
+	editedBy,
 	groupVersions,
-	typedBy,
 	lastChange,
-	madeBy,
 	personName,
 	shortDate,
 	versionWhen,
@@ -34,14 +33,31 @@ function version(id: string, ms: number, kind: NoteVersion["actor_kind"], email:
 	};
 }
 
-describe("how a version was made", () => {
-	it("says what the version holds: the note after typing, or before an AI edit or a restore", () => {
-		expect(madeBy({ actor_kind: "typed" })).toBe("Typed in Obsidian");
-		expect(madeBy({ actor_kind: "tool" })).toBe("Before an AI edit");
-		expect(madeBy({ actor_kind: "panel" })).toBe("Before a restore");
-		expect(madeBy({ actor_kind: null })).toBe("Not recorded");
+describe("who made an edit", () => {
+	const row = (over: Partial<NoteActivity>): NoteActivity => ({
+		started: 0,
+		ts: 0,
+		kind: "device",
+		subject: null,
+		device: "Work Mac",
+		platform: "mac",
+		actor_email: "rutger@pantalytics.com",
+		...over,
 	});
-});
+
+	it("is the person and where the edit came in", () => {
+		expect(editedBy(row({}))).toBe("Rutger · Obsidian desktop");
+		expect(editedBy(row({ platform: "iphone" }))).toBe("Rutger · Obsidian mobile");
+		expect(editedBy(row({ platform: null }))).toBe("Rutger · Obsidian");
+		expect(editedBy(row({ kind: "tool", device: null, platform: null }))).toBe("Rutger · MCP");
+		expect(editedBy(row({ kind: "panel", device: null, platform: null }))).toBe("Rutger · Restore");
+	});
+
+	it("falls back to the device's name, and an AI without an address is just MCP", () => {
+		expect(editedBy(row({ actor_email: null }))).toBe("Work Mac · Obsidian desktop");
+		expect(editedBy(row({ kind: "tool", actor_email: null, device: null }))).toBe("MCP");
+	});
+})
 
 describe("a person's name", () => {
 	it("is the part before the @, in words", () => {
@@ -74,17 +90,23 @@ describe("times", () => {
 });
 
 describe("the versions, by day", () => {
-	const typing = (started: number, ts: number, email: string | null, platform: string | null, device = "Laptop") => ({
+	const edit = (
+		started: number,
+		ts: number,
+		email: string | null,
+		kind: NoteActivity["kind"] = "device",
+		platform: string | null = "mac",
+	): NoteActivity => ({
 		started: started / 1000,
 		ts: ts / 1000,
-		kind: "device" as const,
+		kind,
 		subject: null,
-		device,
-		platform,
+		device: "Laptop",
+		platform: kind === "device" ? platform : null,
 		actor_email: email,
 	});
 
-	it("groups newest first and names who typed from the edit rows, never from the version", () => {
+	it("names a version after whoever made its text, from the edit rows, never from the version", () => {
 		const groups = groupVersions(
 			[
 				version("v4", at(26, 14, 2), "typed", null),
@@ -93,41 +115,51 @@ describe("the versions, by day", () => {
 				version("v1", at(12, 8, 0), null, null),
 			],
 			NOW,
-			[typing(at(26, 13, 50), at(26, 14, 1), "daniel@acme.nl", "iphone")],
+			// Newest first, as the server sends them.
+			[
+				edit(at(26, 13, 50), at(26, 14, 1), "daniel@acme.nl", "device", "iphone"),
+				edit(at(26, 9, 31), at(26, 9, 31), "rutger@pantalytics.com", "tool"),
+				edit(at(26, 9, 0), at(26, 9, 20), "rutger@pantalytics.com"),
+			],
 		);
 		expect(groups.map((g) => g.label)).toEqual(["Today", "Yesterday", "12 Nov"]);
 		expect(groups[0].rows).toEqual([
-			{ id: "v4", at: at(26, 14, 2), time: "14:02", who: "Daniel on iPhone", how: "Typed in Obsidian" },
-			{ id: "v3", at: at(26, 9, 30), time: "09:30", who: "Rutger", how: "Before an AI edit" },
+			{ id: "v4", at: at(26, 14, 2), time: "14:02", by: "Rutger · MCP, Daniel · Obsidian mobile" },
+			// Taken just before the AI wrote: the text Rutger typed.
+			{ id: "v3", at: at(26, 9, 30), time: "09:30", by: "Rutger · Obsidian desktop" },
 		]);
-		expect(groups[1].rows[0]).toMatchObject({ who: "Eva", how: "Before a restore" });
-		expect(groups[2].rows[0]).toMatchObject({ who: "", how: "Not recorded" });
+		expect(groups[1].rows[0]).toMatchObject({ by: "Not recorded" });
+		expect(groups[2].rows[0]).toMatchObject({ by: "Not recorded" });
 	});
 
-	it("names nobody on a typed version when no edit row covers its stretch", () => {
+	it("names each AI edit in a row of them after the edit before it", () => {
+		const [group] = groupVersions(
+			[
+				version("v3", at(26, 15, 0), "tool", "rutger@pantalytics.com"),
+				version("v2", at(26, 14, 57), "tool", "rutger@pantalytics.com"),
+				version("v1", at(26, 14, 56), "tool", "rutger@pantalytics.com"),
+			],
+			NOW,
+			// The server keeps one row per stretch of AI edits.
+			[
+				edit(at(26, 14, 56) + 1000, at(26, 15, 0) + 1000, "rutger@pantalytics.com", "tool"),
+				edit(at(26, 14, 40), at(26, 14, 50), "rutger@pantalytics.com"),
+			],
+		);
+		expect(group.rows.map((r) => r.by)).toEqual(["Rutger · MCP", "Rutger · MCP", "Rutger · Obsidian desktop"]);
+	});
+
+	it("says Obsidian on a typed version no edit row covers", () => {
 		const [group] = groupVersions(
 			[version("v2", at(26, 14, 0), "typed", null), version("v1", at(26, 10, 0), "typed", null)],
 			NOW,
-			[typing(at(26, 9, 0), at(26, 9, 30), "daniel@acme.nl", "mac")],
+			[edit(at(26, 9, 0), at(26, 9, 30), "daniel@acme.nl")],
 		);
-		expect(group.rows.map((r) => r.who)).toEqual(["", "Daniel on Mac"]);
+		expect(group.rows.map((r) => r.by)).toEqual(["Obsidian", "Daniel · Obsidian desktop"]);
 	});
 
 	it("is empty for no versions", () => {
 		expect(groupVersions([], NOW)).toEqual([]);
-	});
-});
-
-describe("who typed a stretch", () => {
-	it("lists each device once, and falls back to the device name without an address", () => {
-		const rows = [
-			{ started: 100, ts: 150, kind: "device" as const, subject: null, device: "Work Mac", platform: "mac", actor_email: null },
-			{ started: 120, ts: 160, kind: "device" as const, subject: null, device: "x", platform: "iphone", actor_email: "daniel@acme.nl" },
-			{ started: 130, ts: 170, kind: "device" as const, subject: null, device: "x", platform: "iphone", actor_email: "daniel@acme.nl" },
-			{ started: 140, ts: 180, kind: "tool" as const, subject: "s", device: null, platform: null, actor_email: "rutger@pantalytics.com" },
-		];
-		expect(typedBy(rows, 90, 200)).toBe("Work Mac on Mac, Daniel on iPhone");
-		expect(typedBy(rows, 200, 300)).toBe("");
 	});
 });
 
@@ -145,12 +177,12 @@ describe("who changed a note last", () => {
 
 	it("is the newest activity row, by name, else by device", () => {
 		expect(lastChange([row({}), row({ actor_email: "eva@acme.nl" })], NOW)).toEqual({
-			who: "Daniel",
+			who: "Daniel · Obsidian desktop",
 			when: "3 min ago",
 		});
-		expect(lastChange([row({ actor_email: null })], NOW)?.who).toBe("MacBook");
-		expect(lastChange([row({ kind: "tool" })], NOW)?.who).toBe("AI for Daniel");
-		expect(lastChange([row({ kind: "tool", actor_email: null })], NOW)?.who).toBe("AI");
+		expect(lastChange([row({ actor_email: null })], NOW)?.who).toBe("MacBook · Obsidian desktop");
+		expect(lastChange([row({ kind: "tool" })], NOW)?.who).toBe("Daniel · MCP");
+		expect(lastChange([row({ kind: "tool", actor_email: null })], NOW)?.who).toBe("MCP");
 		expect(lastChange([], NOW)).toBeNull();
 	});
 });
