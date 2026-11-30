@@ -1,7 +1,7 @@
 /**
  * The words of a note's history, the same ones the dashboard uses.
  *
- * How a version was made matches `made_by` in the admin repository's
+ * Who made a version matches `version_by` in the admin repository's
  * `vault_history.py`, so a person moving between Obsidian and the dashboard
  * reads one history and not two. Everything here is pure and
  * takes `now`, so the tests pin it without a clock.
@@ -11,68 +11,47 @@ import type { NoteActivity, NoteVersion, VersionId } from "../KnapServer";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
+/** Desktop and mobile, from the platform word the plugin sends (admin ADR-0115). */
+const MOBILE = new Set(["ipad", "iphone", "android"]);
+
 /**
- * What a version is, from how the server took it (admin knap_server/history.py).
+ * Who made one edit and through what: "Rutger · Obsidian desktop",
+ * "Rutger · Obsidian mobile", "Rutger · MCP". The person is the name in the
+ * address, else the device's own name; the source is where the edit came in.
+ */
+export function editedBy(row: Pick<NoteActivity, "kind" | "actor_email" | "device" | "platform">): string {
+	let source: string;
+	if (row.kind === "tool") source = "MCP";
+	else if (row.kind === "panel") source = "Restore";
+	else if (!row.platform) source = "Obsidian";
+	else source = MOBILE.has(row.platform) ? "Obsidian mobile" : "Obsidian desktop";
+	const who = personName(row.actor_email) || (row.kind === "device" ? (row.device ?? "").trim() : "");
+	return who ? `${who} · ${source}` : source;
+}
+
+/**
+ * Who made the text a version holds: every edit the server saw between the
+ * version before it and this one (admin ADR-0115, ADR-0117), typing and AI
+ * alike. A version taken just before an AI edit holds the text that came
+ * before the AI, so it is named after whoever wrote that, not after the AI.
  *
- * The three kinds are not three of the same thing. A typed version is the
- * note as it stood after typing, taken when the server wrote its copy. A
- * version of kind "tool" or "panel" is the note as it stood just BEFORE an AI
- * edit or a restore: the server keeps the text a write replaces, so that it
- * can be put back. Saying "Written by AI" over the text the AI replaced was
- * wrong, and it was what the dashboard said too.
+ * With no edit row for the stretch (older than the rows, or before they were
+ * recorded) a typed version still says Obsidian; any other says so plainly.
  */
-export function madeBy(version: Pick<NoteVersion, "actor_kind">): string {
-	switch (version.actor_kind) {
-		case "typed":
-			return "Typed in Obsidian";
-		case "tool":
-			return "Before an AI edit";
-		case "panel":
-			return "Before a restore";
-		default:
-			return "Not recorded";
-	}
-}
-
-const PLATFORM_WORDS: Record<string, string> = {
-	mac: "Mac",
-	windows: "Windows",
-	linux: "Linux",
-	ipad: "iPad",
-	iphone: "iPhone",
-	android: "Android",
-};
-
-/**
- * Who typed what a typed version holds: every device the server saw editing
- * the note between the version before it and this one (admin ADR-0115). A
- * version names nobody itself, because one capture covers every device in the
- * note; the edit rows are recorded at the socket and are facts. Empty when
- * there is no row for that stretch, which is said as nothing rather than as a
- * guess.
- */
-export function typedBy(activity: readonly NoteActivity[], from: number, to: number): string {
-	const names: string[] = [];
-	for (const row of activity) {
-		if (row.kind !== "device") continue;
-		if (row.started > to || row.ts <= from) continue;
-		const who = personName(row.actor_email) || (row.device ?? "").trim();
-		if (!who) continue;
-		const platform = PLATFORM_WORDS[row.platform ?? ""];
-		const name = platform ? `${who} on ${platform}` : who;
-		if (!names.includes(name)) names.push(name);
-	}
-	return names.join(", ");
-}
-
-/** Who a version is about: the typists for a typed one, the person behind the AI edit or the restore otherwise. */
-export function versionWho(
-	version: Pick<NoteVersion, "actor_kind" | "actor_email" | "ts">,
+export function versionBy(
+	version: Pick<NoteVersion, "actor_kind" | "ts">,
 	previousTs: number,
 	activity: readonly NoteActivity[],
 ): string {
-	if (version.actor_kind === "typed") return typedBy(activity, previousTs, version.ts);
-	return personName(version.actor_email);
+	const names: string[] = [];
+	// Oldest first, so the line reads in the order the edits happened.
+	for (const row of [...activity].reverse()) {
+		if (row.started > version.ts || row.ts <= previousTs) continue;
+		const name = editedBy(row);
+		if (!names.includes(name)) names.push(name);
+	}
+	if (names.length > 0) return names.join(", ");
+	return version.actor_kind === "typed" ? "Obsidian" : "Not recorded";
 }
 
 /**
@@ -150,8 +129,8 @@ export interface VersionRow {
 	/** Epoch milliseconds. */
 	at: number;
 	time: string;
-	who: string;
-	how: string;
+	/** Who made the text, and through what: "Rutger · Obsidian desktop". */
+	by: string;
 }
 
 /** A day's heading and the versions under it, newest first. */
@@ -180,8 +159,7 @@ export function groupVersions(
 			id: version.id,
 			at,
 			time: clock(at),
-			who: versionWho(version, previousTs, activity),
-			how: madeBy(version),
+			by: versionBy(version, previousTs, activity),
 		});
 	});
 	return groups;
@@ -204,14 +182,5 @@ export function lastChange(
 ): { who: string; when: string } | null {
 	const newest = activity[0];
 	if (!newest) return null;
-	const person = personName(newest.actor_email);
-	// An AI's edit is the AI's, on somebody's behalf: naming the person alone
-	// would say they typed it.
-	const who =
-		newest.kind === "tool"
-			? person
-				? `AI for ${person}`
-				: "AI"
-			: person || (newest.device ?? "").trim() || "Someone";
-	return { who, when: ago(newest.ts * 1000, now) };
+	return { who: editedBy(newest), when: ago(newest.ts * 1000, now) };
 }

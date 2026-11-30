@@ -121,10 +121,7 @@ export class VersionHistoryView extends ItemView {
 			for (const row of group.rows) {
 				const item = el.createDiv({ cls: "knap-history-row tree-item-self is-clickable" });
 				item.createDiv({ cls: "knap-history-time", text: row.time });
-				item.createDiv({
-					cls: "knap-history-muted",
-					text: row.who ? `${row.who} · ${row.how}` : row.how,
-				});
+				item.createDiv({ cls: "knap-history-muted", text: row.by });
 				item.addEventListener("click", () => this.openVersion(path, row.id));
 			}
 		}
