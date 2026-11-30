@@ -192,6 +192,8 @@ class KnapEditorPlugin implements PluginValue {
 	private note: LiveNoteHandle | null = null;
 	private live: LiveNote | null = null;
 	private path: string | null = null;
+	/** Seen inside a table cell or a Kanban board once, so never the note. */
+	private piece = false;
 	/** The note this editor is waiting on, and how to stop waiting. */
 	private waitingFor: string | null = null;
 	/** The editor's text when the wait began, before anything typed in it. */
@@ -242,7 +244,10 @@ class KnapEditorPlugin implements PluginValue {
 	 * editor up with the document waits for the update to finish.
 	 */
 	private bind(pending?: PendingTyping): void {
-		const path = partOfANote(this.view) ? null : this.pathOf(this.view.state);
+		// Decided once and kept: Kanban detaches a card's editor from the board
+		// before its last update, and a detached editor is in nothing.
+		if (partOfANote(this.view)) this.piece = true;
+		const path = this.piece || !this.view.dom.isConnected ? null : this.pathOf(this.view.state);
 		if (!path || path === this.path) return;
 		this.unbind();
 		const note = this.source.openNote(path);
