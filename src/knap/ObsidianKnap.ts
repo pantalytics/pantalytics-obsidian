@@ -19,7 +19,7 @@
 import { Notice, Platform, Plugin, SuggestModal, TFile, editorInfoField } from "obsidian";
 
 import { reportFault, setFaultCredential } from "../faults";
-import { setFaultSink } from "./faultSink";
+import { knapFault, setFaultSink } from "./faultSink";
 
 import type { CloudVault } from "./KnapServer";
 import type { ServerNotice } from "./notices";
@@ -38,6 +38,7 @@ import { LinkProgressModal } from "./LinkProgressModal";
 import { SIGNIN_ACTION } from "./SignInFlow";
 import { obsidianFetch } from "./obsidianFetch";
 import { followHistory } from "./history/ObsidianHistory";
+import { startOnLoad } from "./startOnLoad";
 
 declare const KNAP_SERVER_URL: string;
 
@@ -465,12 +466,19 @@ export function registerKnapBeta(host: KnapHost): KnapSync | null {
 	// waits for it, the status says Offline meanwhile, and the vault comes
 	// up when the server does. What is left to catch is the kind of thing
 	// that will not fix itself.
+	//
+	// An update unloads this plugin while that start may still run, and the
+	// start then fails because it was stopped. startOnLoad keeps that quiet.
+	let unloaded = false;
+	host.register(() => {
+		unloaded = true;
+	});
 	host.app.workspace.onLayoutReady(() => {
-		void sync.start().catch(() => {
-			new Notice(
-				"Pantalytics could not bring your cloud vault up. Your notes are safe here; " +
-					"open Settings and press Try again.",
-			);
+		void startOnLoad({
+			start: () => sync.start(),
+			unloaded: () => unloaded,
+			notify: (message) => new Notice(message),
+			fault: (error) => knapFault("startup", error),
 		});
 	});
 	return sync;
