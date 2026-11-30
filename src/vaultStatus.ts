@@ -53,6 +53,11 @@ export interface FolderStatus {
 	listed: number;
 	/** How many of those have no file on this device yet. */
 	missing: number;
+	/**
+	 * Notes this device gave up on after retrying (#217). They no longer
+	 * count as still to do, and any of them makes the vault read Problem.
+	 */
+	stuck?: number;
 }
 
 /**
@@ -87,7 +92,7 @@ export function folderCaughtUp(folder: FolderStatus): boolean {
 	return (
 		folder.synced &&
 		!folder.filling &&
-		folder.completed >= folder.total &&
+		folder.completed + (folder.stuck ?? 0) >= folder.total &&
 		folder.missing <= 0
 	);
 }
@@ -119,6 +124,10 @@ export function vaultSyncWord(
 			(folders.length > 0 && folders.every((folder) => !folder.shouldConnect)),
 		syncing: folders.some(
 			(folder) => folder.shouldConnect && !folderCaughtUp(folder),
+		),
+		stuck: folders.reduce(
+			(sum, folder) => sum + (folder.shouldConnect ? (folder.stuck ?? 0) : 0),
+			0,
 		),
 	});
 }
