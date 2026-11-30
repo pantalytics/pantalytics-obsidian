@@ -170,14 +170,22 @@ export function cursorDecorations(
 }
 
 /**
- * Whether this editor is a table cell being edited in Live Preview. Obsidian
- * builds that editor inside a `.table-cell-wrapper`, and it shows the note's
- * own file, so by its path it looks like the note. It is one cell of it:
- * bound to the note, lining up put the whole note into that cell (#187). The
- * note's editor already carries what is typed in the cell.
+ * Whether this editor shows a piece of a note rather than the note. Two
+ * editors do that while carrying the note's own file, so by their path they
+ * look like the note, and bound to it, lining up put the whole note into
+ * the piece:
+ *
+ * - a table cell in Live Preview, built inside a `.table-cell-wrapper`
+ *   (#187);
+ * - a card or lane title on a Kanban board, built inside the board's
+ *   `.kanban-plugin` root. Edit card opened the whole board's markdown,
+ *   frontmatter included, in one card.
+ *
+ * Neither needs binding: the note's editor carries what is typed in a cell,
+ * and Kanban writes the board back to the file, which syncs like any write.
  */
-function inTableCell(view: EditorView): boolean {
-	return view.dom.closest(".table-cell-wrapper") !== null;
+function partOfANote(view: EditorView): boolean {
+	return view.dom.closest(".table-cell-wrapper, .kanban-plugin") !== null;
 }
 
 class KnapEditorPlugin implements PluginValue {
@@ -234,7 +242,7 @@ class KnapEditorPlugin implements PluginValue {
 	 * editor up with the document waits for the update to finish.
 	 */
 	private bind(pending?: PendingTyping): void {
-		const path = inTableCell(this.view) ? null : this.pathOf(this.view.state);
+		const path = partOfANote(this.view) ? null : this.pathOf(this.view.state);
 		if (!path || path === this.path) return;
 		this.unbind();
 		const note = this.source.openNote(path);

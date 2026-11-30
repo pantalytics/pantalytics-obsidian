@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Edit card** on a Kanban board edits that one card again. With live editing on, the card showed the whole board's markdown, frontmatter and all.
 - Clearer messages. Errors now say what went wrong and what to do, for example *Upload failed. Try again.* instead of *The upload did not land.*, and *Offline. Changes sync when you are back online.* instead of *Pantalytics is out of reach.*
 - Updating the plugin no longer shows an error. An update stops the running version while it may still be connecting, and that used to be reported as a failure. If sync really cannot start, the message now reads: *Sync could not start. Go to Settings → Pantalytics and choose Try again.*
 - On a phone, the Pantalytics icon in a note's header works again after the plugin updates or restarts. The old icon used to stay behind next to the new one, and tapping it did nothing.

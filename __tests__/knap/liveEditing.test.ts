@@ -424,6 +424,25 @@ describe("two and three people in one open note, in real editors", () => {
 		wrapper.remove();
 	});
 
+	it("a Kanban card being edited keeps its own text, and the note stays the note", async () => {
+		// The Kanban plugin edits a card in an editor of its own inside the
+		// board, showing the board's file. Bound to the note, Edit card opened
+		// the whole board's markdown in the card (measured 2026-11-30).
+		const rutger = room.join("Rutger");
+		await tick();
+		const board = document.body.appendChild(make("div", { cls: "kanban-plugin" }));
+		const card = new EditorView({
+			state: EditorState.create({ doc: "Dak reparatie", extensions: editing(rutger.source) }),
+			parent: board.appendChild(make("div", { cls: "kanban-plugin__item-input-wrapper" })),
+		});
+		await tick();
+
+		expect(card.state.doc.toString()).toBe("Dak reparatie");
+		expect(room.note).toBe(NOTE);
+		card.destroy();
+		board.remove();
+	});
+
 	it("a remote change lands in an editor without moving its own caret", async () => {
 		const rutger = room.join("Rutger");
 		const daniel = room.join("Daniel");
