@@ -35,6 +35,15 @@ export const TREE_DOC_ID = "tree";
 const FILES = "files";
 const ATTACHMENTS = "attachments";
 const HASHES = "hashes";
+/**
+ * The open tree's map from a restricted folder's path to the id of the tree
+ * document that holds it (ADR-0119 in the admin repository). The server
+ * writes it; a device reads it to know which trees exist and where they sit.
+ */
+const MOUNTS = "mounts";
+
+/** A restricted folder's own tree document has an id with this prefix. */
+export const TREE_PREFIX = "tree-";
 
 export interface TreeChange {
 	added: Map<string, string>;
@@ -54,15 +63,71 @@ export interface AttachmentChange {
 	removed: Map<string, AttachmentEntry>;
 }
 
-export class TreeDoc {
+/**
+ * What the bindings ask of "the tree". One TreeDoc answers it for a vault
+ * with no restricted folders; a TreeSet answers it for the open tree and
+ * every restricted tree this person may read, as one.
+ */
+export interface VaultTree {
+	hashFor(docId: string): string | undefined;
+	entries(): Map<string, string>;
+	docIdFor(path: string): string | undefined;
+	pathFor(docId: string): string | undefined;
+	ensureNote(path: string): string;
+	move(from: string, to: string): string;
+	remove(path: string): boolean;
+	removeUnder(folder: string): string[];
+	onChange(callback: (change: TreeChange) => void): () => void;
+	attachments(): Map<string, AttachmentEntry>;
+	attachmentFor(path: string): AttachmentEntry | undefined;
+	setAttachment(path: string, entry: AttachmentEntry): void;
+	removeAttachment(path: string): boolean;
+	moveAttachment(from: string, to: string): AttachmentEntry;
+	removeAttachmentsUnder(folder: string): string[];
+	onAttachmentChange(callback: (change: AttachmentChange) => void): () => void;
+	/** True for a path in a folder this person may read but not change. */
+	readOnly(path: string): boolean;
+	/** Several changes as one, where one document holds them. */
+	transact(run: () => void): void;
+}
+
+export class TreeDoc implements VaultTree {
 	private readonly files: Y.Map<string>;
 	private readonly attachmentMap: Y.Map<AttachmentEntry>;
 	private readonly hashes: Y.Map<string>;
+	private readonly mountMap: Y.Map<string>;
 
 	constructor(readonly doc: Y.Doc) {
 		this.files = doc.getMap<string>(FILES);
 		this.attachmentMap = doc.getMap<AttachmentEntry>(ATTACHMENTS);
 		this.hashes = doc.getMap<string>(HASHES);
+		this.mountMap = doc.getMap<string>(MOUNTS);
+	}
+
+	/** Restricted folder path -> its tree id. Only the open tree has any. */
+	mounts(): Map<string, string> {
+		return new Map(this.mountMap.entries());
+	}
+
+	/** Told when a folder is restricted or opened again. */
+	onMountsChange(callback: () => void): () => void {
+		const observer = () => callback();
+		this.mountMap.observe(observer);
+		return () => this.mountMap.unobserve(observer);
+	}
+
+	transact(run: () => void): void {
+		this.doc.transact(run);
+	}
+
+	/** A single tree has no folder it may only read. */
+	readOnly(_path: string): boolean {
+		return false;
+	}
+
+	/** Has this path, with this id: the half of a move into another tree. */
+	adopt(path: string, docId: string): void {
+		this.files.set(normalize(path), docId);
 	}
 
 	/**

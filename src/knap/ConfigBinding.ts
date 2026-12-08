@@ -36,7 +36,7 @@
  */
 
 import { generateHash } from "../hashing";
-import type { AttachmentEntry, TreeDoc } from "./TreeDoc";
+import type { AttachmentEntry, VaultTree } from "./TreeDoc";
 import { normalize } from "./TreeDoc";
 import type { Backlog, Pass } from "./VaultBinding";
 import { isSyncedConfig, manifestLast, pluginFolderOf, withOurselves } from "./configPaths";
@@ -69,9 +69,9 @@ export interface ConfigTransport {
 	remove(path: string): Promise<void>;
 }
 
-/** What it needs from the tree. `KnapVaultClient`'s `TreeDoc` satisfies it. */
+/** What it needs from the tree. `KnapVaultClient`'s tree satisfies it. */
 export interface ConfigDocs {
-	tree(): TreeDoc;
+	tree(): VaultTree;
 	treeSynced(): Promise<void>;
 }
 

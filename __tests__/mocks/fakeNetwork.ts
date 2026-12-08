@@ -100,6 +100,14 @@ export class FakeNetwork {
 		return this.doc(room).getText("content").toString();
 	}
 
+	/**
+	 * The server closing every socket in a room with a code, the way it
+	 * refuses a folder somebody was taken off (4404) or a vault (4403).
+	 */
+	kick(room: string, code: number): void {
+		for (const socket of [...(this.sockets.get(room) ?? [])]) socket.close(code);
+	}
+
 	/** The WebSocket implementation to hand a client. */
 	get socket(): { new (url: string | URL): unknown } {
 		const network = this;
@@ -220,7 +228,7 @@ export class FakeSocket {
 		}, 0);
 	}
 
-	close(): void {
+	close(code?: number): void {
 		if (this.readyState === 3) return;
 		const wasOpen = this.readyState === 1;
 		this.readyState = 3;
@@ -234,7 +242,7 @@ export class FakeSocket {
 			const message = awarenessMessage(awareness, gone);
 			for (const socket of this.network.sockets.get(this.room) ?? []) socket.deliver(message, true);
 		}
-		this.onclose?.({});
+		this.onclose?.(code === undefined ? {} : { code });
 	}
 }
 

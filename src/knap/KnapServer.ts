@@ -53,6 +53,47 @@ export interface HttpAnswer {
 /** A version's id: an integer on the wire, carried as given and compared as text. */
 export type VersionId = number | string;
 
+/** One person on a restricted folder (ADR-0118 in the admin repository). */
+export interface FolderPerson {
+	subject: string;
+	email: string | null;
+	level: "viewer" | "editor" | "manager";
+	you: boolean;
+}
+
+/** A restricted folder as this person sees it. */
+export interface RestrictedFolder {
+	id: string;
+	path: string;
+	/** Your own level, or null when you are not on it. */
+	mine: "viewer" | "editor" | "manager" | null;
+	can_read: boolean;
+	can_manage: boolean;
+	people: FolderPerson[];
+	/** Members who could be added; empty unless you manage the folder. */
+	others: { subject: string; email: string }[];
+}
+
+export interface FolderList {
+	/** False while the server has restricted folders switched off. */
+	enabled: boolean;
+	can_restrict: boolean;
+	folders: RestrictedFolder[];
+}
+
+/** What a refused folder change said, in words a person reads. */
+const FOLDER_REFUSALS: Record<string, string> = {
+	not_manager: "Only an administrator or a manager of this folder can do that.",
+	root: "Pick a folder. The whole vault can't be restricted.",
+	already_restricted: "That folder is already restricted.",
+	not_member: "Only members of this workspace can be added to a folder.",
+	not_in_vault: "You are no longer in this workspace.",
+	raise_own: "You can't raise your own access. Ask another manager.",
+	above_own_level: "You can't give someone more access than you have.",
+	unknown_level: "Pick viewer, editor or manager.",
+	unknown_folder: "That folder is open again.",
+};
+
 /** One saved version of a note, newest first in a history. */
 export interface NoteVersion {
 	id: VersionId;
@@ -270,6 +311,77 @@ export class KnapServer {
 		}
 		this.refuse(response, "The restore did not go through. Nothing was changed.");
 		return (await response.json()) as { path: string; doc_id: string; revived: boolean };
+	}
+
+	// -- restricted folders (ADR-0118, ADR-0120 in the admin repository) -----
+
+	/** The vault's restricted folders, and what this person holds in each. */
+	async folders(token: string, vaultId: string): Promise<FolderList> {
+		const response = await this.fetchFn(`${this.vaultApi(vaultId)}/folders`, {
+			headers: { Authorization: `Bearer ${token}` },
+		});
+		// A server from before restricted folders has no such route.
+		if (response.status === 404) return { enabled: false, can_restrict: false, folders: [] };
+		this.refuse(response, "The folders did not load.");
+		const body = (await response.json()) as Partial<FolderList>;
+		return {
+			enabled: body.enabled === true,
+			can_restrict: body.can_restrict === true,
+			folders: body.folders ?? [],
+		};
+	}
+
+	/** Restrict a folder: only you, as its manager, until you add people. */
+	async restrictFolder(token: string, vaultId: string, path: string): Promise<string> {
+		const body = await this.folderWrite(token, `${this.vaultApi(vaultId)}/folders`, "POST", { path });
+		return String(body.id);
+	}
+
+	/** Put someone on a folder at a level, or take them off with null. */
+	async setFolderPerson(
+		token: string,
+		vaultId: string,
+		folderId: string,
+		subject: string,
+		level: "viewer" | "editor" | "manager" | null,
+	): Promise<void> {
+		await this.folderWrite(
+			token,
+			`${this.vaultApi(vaultId)}/folders/${encodeURIComponent(folderId)}/people`,
+			"PUT",
+			{ subject, level },
+		);
+	}
+
+	/** Open a folder to everyone in the workspace again. */
+	async openFolder(token: string, vaultId: string, folderId: string): Promise<void> {
+		await this.folderWrite(
+			token,
+			`${this.vaultApi(vaultId)}/folders/${encodeURIComponent(folderId)}`,
+			"DELETE",
+		);
+	}
+
+	private async folderWrite(
+		token: string,
+		url: string,
+		method: string,
+		payload?: Record<string, unknown>,
+	): Promise<Record<string, unknown>> {
+		const response = await this.fetchFn(url, {
+			method,
+			headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+			body: payload ? JSON.stringify(payload) : undefined,
+		});
+		if (response.status === 403) {
+			const body = (await response.json()) as { reason?: string };
+			throw new KnapServerError(
+				FOLDER_REFUSALS[body.reason ?? ""] ?? "That change was not allowed.",
+				403,
+			);
+		}
+		this.refuse(response, "The change did not go through. Nothing was changed.");
+		return (await response.json()) as Record<string, unknown>;
 	}
 
 	private vaultApi(vaultId: string): string {

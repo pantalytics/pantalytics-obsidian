@@ -43,7 +43,8 @@ import type { LiveNoteHandle } from "./knapEditor";
 import type { LiveDrawingHandle } from "./ObsidianDrawings";
 import { conflictLabelFor, personLabel } from "./person";
 import { generateHash } from "../hashing";
-import type { TreeDoc } from "./TreeDoc";
+import { FolderSync } from "./FolderSync";
+import type { VaultTree } from "./TreeDoc";
 import { isHidden, normalize } from "./TreeDoc";
 import { editorsIn } from "./history/presence";
 import type { FileStore, Pass, SeenTree } from "./VaultBinding";
@@ -174,6 +175,8 @@ export interface KnapSyncOptions {
 	 * is never told will find out when the photo is missing on their phone.
 	 */
 	onRefused?: Refusal;
+	/** A change in a folder this person may only read was undone. */
+	onReadOnly?: (path: string, keptHere: boolean) => void;
 	/** Where this device remembers a cloud vault's tree, if anywhere. */
 	makeSeen?: (cloudVaultId: string) => SeenTree;
 	/** Where this device remembers which settings it last agreed with, if anywhere. */
@@ -218,6 +221,9 @@ export class KnapSync {
 	readonly server: KnapServer;
 	readonly flow: SignInFlow;
 	private client: KnapVaultClient | null = null;
+	/** Which restricted folders this device holds (ADR-0119). */
+	private folders: FolderSync | null = null;
+	private folderWatchers: (() => void)[] = [];
 	private binding: VaultBinding | null = null;
 	private attachments: AttachmentBinding | null = null;
 	private settings: ConfigBinding | null = null;
@@ -515,7 +521,7 @@ export class KnapSync {
 	 * server's mirror wrote into the tree, attachments against their entry.
 	 */
 	private async compare(
-		tree: TreeDoc,
+		tree: VaultTree,
 		localNotes: string[],
 		localAttachments: string[],
 	): Promise<LinkDiff> {
@@ -545,7 +551,7 @@ export class KnapSync {
 	 * the cloud vault's settings, which is the only time anything is lost.
 	 */
 	private async settingsPicture(
-		tree: TreeDoc,
+		tree: VaultTree,
 		adopting: boolean,
 	): Promise<{ cloudPlugins: number; localPlugins: number; loss: SettingsLoss | null } | null> {
 		const config = this.options.config;
@@ -641,6 +647,23 @@ export class KnapSync {
 			throw error;
 		}
 		if (this.client !== client) return;
+		// The restricted folders this person may read, before anything is
+		// counted or compared: their notes are part of the cloud side.
+		this.folders = new FolderSync(this.server, client, stored.token, stored.cloudVaultId);
+		this.folders.onChange(() => this.tellFolders());
+		await this.folders.start();
+		if (this.client !== client) return;
+		try {
+			const foldersSynced = client.treeSynced();
+			await (report
+				? withTimeout(foldersSynced, TREE_SYNC_TIMEOUT_MS, TREE_SYNC_FAILED)
+				: foldersSynced);
+		} catch (error) {
+			if (this.client !== client) return;
+			knapFault("link", error);
+			throw error;
+		}
+		if (this.client !== client) return;
 		tell("connecting", facts);
 		const tree = this.client.tree();
 		const cloudNotes = tree.entries();
@@ -715,7 +738,7 @@ export class KnapSync {
 				const gone = removalsFor(choice, diff);
 				for (const path of gone.local) await this.options.files.remove(path);
 				if (gone.cloud.length > 0) {
-					tree.doc.transact(() => {
+					tree.transact(() => {
 						for (const path of gone.cloud) {
 							if (!tree.remove(path)) tree.removeAttachment(path);
 						}
@@ -741,6 +764,8 @@ export class KnapSync {
 			this.client,
 			() => conflictLabelFor(this.person, this.options.deviceName, new Date()),
 			this.options.makeSeen?.(stored.cloudVaultId) ?? null,
+			undefined,
+			(path, keptHere) => this.options.onReadOnly?.(path, keptHere),
 		);
 		this.attachments = new AttachmentBinding(
 			this.options.files,
@@ -915,6 +940,9 @@ export class KnapSync {
 	private loseVault(vaultName: string): void {
 		if (this.lost) return;
 		this.lost = true;
+		this.folders?.stop();
+		this.folders = null;
+		this.tellFolders();
 		this.binding?.stop();
 		this.attachments?.stop();
 		this.settings?.stop();
@@ -959,6 +987,10 @@ export class KnapSync {
 		// Bound to an editor it would hand Excalidraw an empty fence, which
 		// is what it reads while it switches a just-opened file to its view.
 		if (isDrawing(clean)) return null;
+		// A viewer's folder: the editor types into the file, and the binding
+		// puts the cloud copy back (ADR-0118). A live document would show
+		// keystrokes the server then drops.
+		if (this.client.tree().readOnly(clean)) return null;
 		const docId = this.client.tree().docIdFor(clean);
 		if (!docId) return null;
 		const note = this.client.pin(docId);
@@ -1111,7 +1143,38 @@ export class KnapSync {
 		this.attachments = null;
 		this.binding?.stop();
 		this.binding = null;
+		this.folders?.stop();
+		this.folders = null;
+		this.tellFolders();
 		this.client?.destroy();
 		this.client = null;
+	}
+
+	/** True for a note in a folder this person may only read. */
+	readOnly(path: string): boolean {
+		return this.client?.tree().readOnly(normalize(path)) ?? false;
+	}
+
+	/** Told when the restricted folders change, or the link goes. */
+	onFoldersChange(watcher: () => void): () => void {
+		this.folderWatchers.push(watcher);
+		return () => {
+			this.folderWatchers = this.folderWatchers.filter((w) => w !== watcher);
+		};
+	}
+
+	private tellFolders(): void {
+		for (const watcher of [...this.folderWatchers]) watcher();
+	}
+
+	/** The restricted folders as last asked, or null before the link is up. */
+	folderSync(): FolderSync | null {
+		return this.folders;
+	}
+
+	/** The open token and cloud vault, for a folder change made on screen. */
+	folderTarget(): { token: string; vaultId: string } | null {
+		const stored = this.linked;
+		return stored ? { token: stored.token, vaultId: stored.cloudVaultId } : null;
 	}
 }
