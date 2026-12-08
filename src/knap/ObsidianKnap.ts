@@ -25,6 +25,7 @@ import type { CloudVault } from "./KnapServer";
 import type { ServerNotice } from "./notices";
 import { knapLiveEditing } from "./knapEditor";
 import { followDrawings } from "./ObsidianDrawings";
+import { followFolders } from "./ObsidianFolders";
 import { drawingLatency } from "./drawingLatency";
 import { platform, sendSpeedReport, setSpeedCredential, startSpeedReports } from "./ObsidianSpeedReport";
 import { KnapSync } from "./KnapSync";
@@ -191,6 +192,12 @@ export function registerKnapBeta(host: KnapHost): KnapSync | null {
 		load: () => host.getKnapLink(),
 		save: (value) => host.saveKnapLink(value),
 		onRefused: (path, reason) => new Notice(`${path}: ${reason}`),
+		onReadOnly: (path, keptHere) =>
+			new Notice(
+				keptHere
+					? `${path}: you can read this folder but not change it. This note stays on this device.`
+					: `${path}: you can read this folder but not change it. Your change was undone.`,
+			),
 		// Joining a cloud vault that already has settings replaces the theme,
 		// hotkeys and plugins on this device with the ones up there. It is
 		// the one part of linking that changes something a person set up
@@ -374,6 +381,9 @@ export function registerKnapBeta(host: KnapHost): KnapSync | null {
 	// The same for Excalidraw drawings: strokes and pointers while a drawing
 	// is open, per element (ADR-0109).
 	followDrawings(host, sync);
+
+	// Restricted folders: Share folder..., the lock, reading mode (ADR-0120).
+	followFolders(host, sync);
 
 	// A note's versions: the corner's menu, the sidebar, the version tab.
 	const history = followHistory(host, sync);

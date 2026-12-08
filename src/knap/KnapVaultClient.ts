@@ -31,7 +31,8 @@ import { WebsocketProvider } from "y-websocket";
 import { RetryLater, withTimeout } from "./deadline";
 import type { KnapServer } from "./KnapServer";
 import { listenForNotices, type ServerNotice } from "./notices";
-import { TREE_DOC_ID, TreeDoc } from "./TreeDoc";
+import { TREE_DOC_ID, TREE_PREFIX, TreeDoc } from "./TreeDoc";
+import { type FolderLevel, TreeSet } from "./TreeSet";
 
 /**
  * How many notes may hold a socket at once, beside the tree and whatever an
@@ -83,6 +84,17 @@ export type WebSocketImpl = { new (url: string | URL, protocols?: string | strin
 export const CLOSE_UNAUTHENTICATED = 4401;
 /** Not your vault: the credential is fine, the membership has gone. */
 export const CLOSE_FORBIDDEN = 4403;
+/**
+ * Your vault, not this folder: a restricted folder's tree, or a note in one,
+ * this person may not open (ADR-0119 in the admin repository). Only that
+ * room goes; the vault stays linked.
+ */
+export const CLOSE_NOT_THIS_FOLDER = 4404;
+
+/** The open tree and every restricted folder's tree: rooms the pool keeps. */
+function isTree(docId: string): boolean {
+	return docId === TREE_DOC_ID || docId.startsWith(TREE_PREFIX);
+}
 
 interface PoolEntry {
 	doc: Y.Doc;
@@ -101,7 +113,14 @@ interface PoolEntry {
 
 export class KnapVaultClient {
 	private open = new Map<string, PoolEntry>();
-	private treeDoc: TreeDoc | null = null;
+	private treeSet: TreeSet | null = null;
+	private folderWatchers: ((treeId: string) => void)[] = [];
+	/**
+	 * Notes the server refused with 4404 since the folders were last asked
+	 * for: in a folder this person was taken off. Not opened again until
+	 * then, so a binding retrying one is not a socket a second.
+	 */
+	private refusedNotes = new Set<string>();
 	private clock = 0;
 	private destroyed = false;
 	/** Work waiting for a socket to come free. */
@@ -150,17 +169,59 @@ export class KnapVaultClient {
 		return this.refusedWith;
 	}
 
-	/** The vault's tree, connected. The first call opens the socket. */
-	tree(): TreeDoc {
-		if (!this.treeDoc) {
-			this.treeDoc = new TreeDoc(this.entryFor(TREE_DOC_ID).doc);
+	/**
+	 * The vault's tree, connected: the open tree and every restricted
+	 * folder's tree this device holds, as one. The first call opens the
+	 * open tree's socket.
+	 */
+	tree(): TreeSet {
+		if (!this.treeSet) {
+			this.treeSet = new TreeSet(new TreeDoc(this.entryFor(TREE_DOC_ID).doc));
 		}
-		return this.treeDoc;
+		return this.treeSet;
 	}
 
-	/** Resolves once the tree has had its first sync with the server. */
-	treeSynced(): Promise<void> {
-		return this.entryFor(TREE_DOC_ID).synced;
+	/** Resolves once the open tree and every held folder have had their first sync. */
+	async treeSynced(): Promise<void> {
+		await this.entryFor(TREE_DOC_ID).synced;
+		const held = [...this.tree().held().keys()];
+		// A folder taken away before its first sync is not the vault failing:
+		// its tree is let go of, and the wait is over for it.
+		await Promise.all(held.map((treeId) => this.open.get(treeId)?.synced.catch(() => undefined)));
+	}
+
+	/**
+	 * Hold a restricted folder's tree (ADR-0119): open its socket and add it
+	 * to the tree. Only for a folder the server said this person may read;
+	 * the server refuses any other with 4404, which lets go of just that one.
+	 */
+	mountFolder(treeId: string, level: FolderLevel): void {
+		const set = this.tree();
+		if (set.held().has(treeId)) {
+			set.setLevel(treeId, level);
+			return;
+		}
+		const entry = this.entryFor(treeId);
+		set.mount(treeId, new TreeDoc(entry.doc), level, entry.synced);
+	}
+
+	/** Let go of a restricted folder's tree. Its files leave this device. */
+	unmountFolder(treeId: string): void {
+		this.treeSet?.unmount(treeId);
+		this.close(treeId);
+	}
+
+	/** The folders were asked for again: a refused note may open once more. */
+	forgetRefusedNotes(): void {
+		this.refusedNotes.clear();
+	}
+
+	/** Told when the server takes a folder away from this device. */
+	onFolderLost(callback: (treeId: string) => void): () => void {
+		this.folderWatchers.push(callback);
+		return () => {
+			this.folderWatchers = this.folderWatchers.filter((watcher) => watcher !== callback);
+		};
 	}
 
 	/**
@@ -275,7 +336,7 @@ export class KnapVaultClient {
 		if (!entry) return;
 		this.open.delete(docId);
 		if (docId === TREE_DOC_ID) {
-			this.treeDoc = null;
+			this.treeSet = null;
 		}
 		entry.provider.destroy();
 		// Anybody still waiting for this document's first sync is waiting for
@@ -322,6 +383,9 @@ export class KnapVaultClient {
 	// -- the pool ------------------------------------------------------------
 
 	private async acquire(docId: string): Promise<PoolEntry> {
+		if (this.refusedNotes.has(docId)) {
+			throw new RetryLater("This note is in a folder you are no longer on.");
+		}
 		for (;;) {
 			const existing = this.open.get(docId);
 			if (existing) {
@@ -349,7 +413,7 @@ export class KnapVaultClient {
 	 */
 	private makeRoom(): boolean {
 		const pooled = [...this.open.entries()].filter(
-			([docId, entry]) => docId !== TREE_DOC_ID && entry.pins === 0,
+			([docId, entry]) => !isTree(docId) && entry.pins === 0,
 		);
 		if (pooled.length < NOTE_SOCKET_CAP) return true;
 		let oldest: [string, PoolEntry] | null = null;
@@ -439,6 +503,17 @@ export class KnapVaultClient {
 			const code = (event as { code?: number } | null)?.code ?? 0;
 			if (code === CLOSE_UNAUTHENTICATED || code === CLOSE_FORBIDDEN) {
 				this.refuse(code);
+			} else if (code === CLOSE_NOT_THIS_FOLDER && docId !== TREE_DOC_ID) {
+				// One folder, not the vault: drop this room and keep the rest.
+				// A folder's tree takes its files with it; a note in one is
+				// simply not opened again.
+				if (docId.startsWith(TREE_PREFIX)) {
+					this.treeSet?.unmount(docId);
+					for (const watcher of [...this.folderWatchers]) watcher(docId);
+				} else {
+					this.refusedNotes.add(docId);
+				}
+				this.close(docId);
 			}
 		});
 
@@ -465,7 +540,7 @@ export class KnapVaultClient {
 			provider,
 			synced,
 			failSynced,
-			pins: docId === TREE_DOC_ID ? 1 : 0,
+			pins: isTree(docId) ? 1 : 0,
 			leases: 0,
 			used: ++this.clock,
 		};

@@ -31,7 +31,7 @@ import { buildConflictCopyPath } from "../conflictCopyPath";
 import { generateHash } from "../hashing";
 import { knapFault } from "./faultSink";
 import { TREE_SYNC_FAILED, TREE_SYNC_TIMEOUT_MS, withTimeout } from "./deadline";
-import type { AttachmentEntry, TreeDoc } from "./TreeDoc";
+import type { AttachmentEntry, VaultTree } from "./TreeDoc";
 import { isHidden, isNote, normalize } from "./TreeDoc";
 import type { Backlog, FileEvent, FileStore, Pass } from "./VaultBinding";
 
@@ -49,9 +49,9 @@ export interface AttachmentLimits {
 	maxVaultBytes: number;
 }
 
-/** What the binding needs from the tree. KnapVaultClient's TreeDoc satisfies it. */
+/** What the binding needs from the tree. KnapVaultClient's tree satisfies it. */
 export interface AttachmentDocs {
-	tree(): TreeDoc;
+	tree(): VaultTree;
 	treeSynced(): Promise<void>;
 }
 
@@ -61,6 +61,10 @@ export interface AttachmentDocs {
  * ADR-0071 governs what leaves the device, and nothing here does.
  */
 export type Refusal = (path: string, reason: string) => void;
+
+/** A change in a folder this device may not change, put back or kept here. */
+const UNDONE = "You can read this folder but not change it. Your change was undone.";
+const KEPT_HERE = "You can read this folder but not change it. This file stays on this device.";
 
 /**
  * What a deployment accepts, when it could not be asked. Deliberately the
@@ -82,6 +86,11 @@ export class AttachmentBinding {
 	private outstanding = { up: 0, down: 0 };
 	/** The pass at start, counted as it goes. The note half keeps the same. */
 	private pass: Pass = { done: 0, total: 0 };
+
+	/** Renames this binding made itself, to undo one. */
+	private undoing = new Set<string>();
+	/** Files already told about, so one notice per file. */
+	private toldReadOnly = new Set<string>();
 
 	constructor(
 		private readonly files: FileStore,
@@ -239,6 +248,7 @@ export class AttachmentBinding {
 	// -- local to remote ------------------------------------------------------
 
 	private async onFileEvent(event: FileEvent): Promise<void> {
+		if (await this.keepReadOnly(event)) return;
 		if (event.type === "rename" && event.oldPath) {
 			await this.onRename(normalize(event.oldPath), normalize(event.path));
 			return;
@@ -252,6 +262,49 @@ export class AttachmentBinding {
 		// replaced whole. Both are counted, which is honest, because both take
 		// as long as the file is big.
 		await this.carry("up", () => this.push(event.path));
+	}
+
+	/**
+	 * A folder this device may not change (ADR-0118): a delete is brought
+	 * back down, a move is moved back, new or changed bytes stay on this
+	 * device. True when the event was handled.
+	 */
+	private async keepReadOnly(event: FileEvent): Promise<boolean> {
+		const tree = this.docs.tree();
+		const path = normalize(event.path);
+		if (event.type === "rename" && event.oldPath) {
+			const from = normalize(event.oldPath);
+			if (this.undoing.delete(`${from}\u0000${path}`)) return true;
+			if (!tree.readOnly(from) && !tree.readOnly(path)) return false;
+			this.undoing.add(`${path}\u0000${from}`);
+			await this.files.rename(path, from);
+			this.tellOnce(from, UNDONE);
+			return true;
+		}
+		if (event.type === "delete") {
+			// The delete itself goes ahead where it may; what may not be
+			// changed, at the path or under it, comes back.
+			const back = [...tree.attachments()].filter(
+				([p]) => (p === path || p.startsWith(`${path}/`)) && tree.readOnly(p),
+			);
+			if (back.length === 0) return false;
+			if (!tree.readOnly(path)) await this.forget(path);
+			for (const [p, entry] of back) await this.pull(p, entry);
+			this.tellOnce(back[0][0], UNDONE);
+			return true;
+		}
+		if (!tree.readOnly(path)) return false;
+		const entry = tree.attachmentFor(path);
+		const local = await this.files.readBinary(path);
+		if (entry && local !== null && (await generateHash(local)) === entry.hash) return true;
+		this.tellOnce(path, KEPT_HERE);
+		return true;
+	}
+
+	private tellOnce(path: string, reason: string): void {
+		if (this.toldReadOnly.has(path)) return;
+		this.toldReadOnly.add(path);
+		this.refused(path, reason);
 	}
 
 	/**

@@ -165,6 +165,13 @@ export class Hub {
 		return [...this.byId.keys()].filter((id) => id !== "tree").length;
 	}
 
+	/** A document on the server with this text, in no tree of the hub's. */
+	seed(docId: string, text: string): void {
+		const doc = new Y.Doc();
+		doc.getText("content").insert(0, text);
+		this.byId.set(docId, [...(this.byId.get(docId) ?? []), doc]);
+	}
+
 	/** Point a path at a different document, with the given text in it. */
 	repoint(path: string, docId: string, text: string): void {
 		const doc = new Y.Doc();

@@ -44,7 +44,7 @@ import { buildConflictCopyPath } from "../conflictCopyPath";
 import { generateHash } from "../hashing";
 import { knapFault } from "./faultSink";
 import { RetryLater, TREE_SYNC_FAILED, TREE_SYNC_TIMEOUT_MS, withTimeout } from "./deadline";
-import { TreeDoc, isNote, normalize } from "./TreeDoc";
+import { type VaultTree, isNote, normalize } from "./TreeDoc";
 import {
 	ELEMENTS,
 	canonical,
@@ -90,7 +90,7 @@ export interface NoteDoc {
 
 /** What the binding needs from the wire. KnapVaultClient satisfies it. */
 export interface VaultDocs {
-	tree(): TreeDoc;
+	tree(): VaultTree;
 	/**
 	 * Resolves once the tree has had its first sync with the server.
 	 *
@@ -267,7 +267,13 @@ export class VaultBinding {
 		private readonly conflictLabel = () => `conflict ${new Date().toISOString().slice(0, 10)}`,
 		private readonly seen: SeenTree | null = null,
 		private readonly drawingWriteDelayMs = DRAWING_WRITE_DELAY_MS,
+		private readonly onReadOnly: (path: string, keptHere: boolean) => void = () => undefined,
 	) {}
+
+	/** Renames this binding made itself, to undo one: not a change of the person's. */
+	private undoing = new Set<string>();
+	/** Paths already told about, so typing in one is one notice and not a hundred. */
+	private toldReadOnly = new Set<string>();
 
 	/**
 	 * Link: reconcile both sides once, then follow both event streams.
@@ -762,7 +768,7 @@ export class VaultBinding {
 			for (const [path, docId] of missingHere) {
 				const base = this.bases.get(docId);
 				const renamed = base === undefined ? undefined : upByHash.get(base);
-				if (renamed) {
+				if (renamed && !tree.readOnly(path) && !tree.readOnly(renamed)) {
 					tree.move(path, renamed);
 					this.seenDirty = true;
 					up = up.filter((candidate) => candidate !== renamed);
@@ -907,6 +913,7 @@ export class VaultBinding {
 
 	private async onFileEvent(event: FileEvent): Promise<void> {
 		const tree = this.docs.tree();
+		if (await this.keepReadOnly(event)) return;
 		if (event.type === "rename" && event.oldPath) {
 			const from = normalize(event.oldPath);
 			if (tree.docIdFor(from) !== undefined) {
@@ -927,6 +934,11 @@ export class VaultBinding {
 					this.unobserveNote(docId);
 					this.seenDirty = true;
 				}
+				// A folder this device may not change, inside the one deleted,
+				// stays in its tree, and its notes come back down.
+				const kept = [...tree.entries()].filter(([p]) => p.startsWith(`${path}/`));
+				for (const [p, docId] of kept) await this.bindNote(p, docId);
+				if (kept.length > 0) this.tellReadOnly(kept[0][0]);
 				return;
 			}
 			const docId = tree.docIdFor(path);
@@ -942,6 +954,58 @@ export class VaultBinding {
 		}
 		// create and modify converge: bring the document to the file's text.
 		await this.pushCounted(event.path);
+	}
+
+	/**
+	 * A folder this person may only read (ADR-0118): what changed here is put
+	 * back from the cloud, since the server drops a viewer's writes and the
+	 * file would otherwise say something nobody else sees. A note made here
+	 * that the cloud never had stays on this device, unsynced. True when the
+	 * event was handled.
+	 */
+	private async keepReadOnly(event: FileEvent): Promise<boolean> {
+		const tree = this.docs.tree();
+		const path = normalize(event.path);
+		if (event.type === "rename" && event.oldPath) {
+			const from = normalize(event.oldPath);
+			if (this.undoing.delete(`${from}\u0000${path}`)) return true;
+			if (!tree.readOnly(from) && !tree.readOnly(path)) return false;
+			// Into, out of or inside a viewer's folder: moved back.
+			this.undoing.add(`${path}\u0000${from}`);
+			await this.files.rename(path, from);
+			this.tellReadOnly(from);
+			return true;
+		}
+		if (!tree.readOnly(path)) return false;
+		if (event.type === "delete") {
+			const gone = [...tree.entries()].filter(
+				([p]) => p === path || p.startsWith(`${path}/`),
+			);
+			for (const [p, docId] of gone) await this.bindNote(p, docId);
+			if (gone.length > 0) this.tellReadOnly(path);
+			return true;
+		}
+		const docId = tree.docIdFor(path);
+		if (!docId) {
+			this.tellReadOnly(path, true);
+			return true;
+		}
+		const changed = await this.docs.withNote(docId, async ({ doc }) => {
+			const docText = noteText(doc, path);
+			if ((await this.files.read(path)) === docText) return false;
+			await this.files.write(path, docText);
+			await this.agree(docId, docText);
+			return true;
+		});
+		if (changed) this.tellReadOnly(path);
+		return true;
+	}
+
+	/** `keptHere`: a note the cloud never had, left on this device rather than put back. */
+	private tellReadOnly(path: string, keptHere = false): void {
+		if (this.toldReadOnly.has(path)) return;
+		this.toldReadOnly.add(path);
+		this.onReadOnly(path, keptHere);
 	}
 
 	/**
@@ -969,6 +1033,11 @@ export class VaultBinding {
 
 		const tree = this.docs.tree();
 		const known = tree.docIdFor(clean);
+		if (known === undefined && tree.readOnly(clean)) {
+			// New here, in a folder this person may only read: it stays local.
+			this.tellReadOnly(clean, true);
+			return;
+		}
 		const docId = tree.ensureNote(clean);
 		if (known === undefined) {
 			this.seenDirty = true;
@@ -1014,6 +1083,17 @@ export class VaultBinding {
 		fileText: string,
 		previous?: string,
 	): Promise<string | null> {
+		if (this.docs.tree().readOnly(path)) {
+			// A folder this device may not change: the cloud's text is the
+			// only one there is, drawings included.
+			const docText = noteText(doc, path);
+			if (fileText !== docText) {
+				await this.files.write(path, docText);
+				this.tellReadOnly(path);
+			}
+			await this.agree(docId, docText);
+			return null;
+		}
 		if (isDrawing(path)) {
 			const settled = await this.convergeDrawing(path, docId, doc, fileText);
 			if (settled !== undefined) return settled;

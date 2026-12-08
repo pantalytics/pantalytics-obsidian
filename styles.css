@@ -1312,3 +1312,72 @@ button.knap-corner-link {
 	display: inline-flex;
 	color: var(--text-muted);
 }
+
+/* Share folder (ADR-0120) */
+.knap-share-note {
+	color: var(--text-muted);
+	margin-bottom: var(--size-4-3);
+}
+
+.knap-share-error {
+	color: var(--text-error);
+	margin-bottom: var(--size-4-3);
+}
+
+.knap-share-people {
+	display: flex;
+	flex-direction: column;
+	border-radius: var(--radius-m);
+	background: var(--background-secondary);
+	margin-bottom: var(--size-4-3);
+}
+
+.knap-share-row,
+.knap-share-add {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--size-4-2);
+	padding: var(--size-4-2) var(--size-4-3);
+}
+
+.knap-share-row {
+	border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.knap-share-row:last-child {
+	border-bottom: none;
+}
+
+.knap-share-name {
+	flex: 1 1 12em;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.knap-share-level {
+	color: var(--text-muted);
+}
+
+.knap-share-add {
+	padding: 0;
+	margin-bottom: var(--size-4-4);
+}
+
+.knap-share-add select:first-child {
+	flex: 1 1 12em;
+	min-width: 0;
+}
+
+.knap-share-danger {
+	border-top: 1px solid var(--background-modifier-border);
+	padding-top: var(--size-4-3);
+}
+
+.nav-folder-title.knap-locked .nav-folder-title-content::after {
+	content: "\1F512";
+	margin-left: var(--size-4-1);
+	font-size: 0.8em;
+	opacity: 0.7;
+}
