@@ -72,6 +72,7 @@ function disk(stored: KnapLink | null) {
 		new KnapSync({
 			serverUrl: "https://knap.test",
 			deviceName: "Laptop",
+			localVaultName: () => "Work notes",
 			fetchFn: answers,
 			files,
 			load: () => held,

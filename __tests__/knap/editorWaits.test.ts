@@ -32,6 +32,7 @@ async function linked(network: FakeNetwork) {
 	const sync = new KnapSync({
 		serverUrl: "https://knap.test",
 		deviceName: "Phone",
+		localVaultName: () => "Work notes",
 		fetchFn: answers,
 		files,
 		load: () => held,

@@ -46,6 +46,7 @@ function syncOver(network: FakeNetwork, files: MemoryFiles, stored: KnapLink | n
 	const sync = new KnapSync({
 		serverUrl: "https://knap.test",
 		deviceName: "Laptop",
+		localVaultName: () => "Work notes",
 		fetchFn: answers,
 		files,
 		load: () => held,

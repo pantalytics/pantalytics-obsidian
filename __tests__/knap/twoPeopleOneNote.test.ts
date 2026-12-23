@@ -80,6 +80,7 @@ async function person(network: FakeNetwork, email: string, deviceName: string) {
 	const sync = new KnapSync({
 		serverUrl: "https://knap.test",
 		deviceName,
+		localVaultName: () => "Pantalytics_V03",
 		// jsdom has no `Response`, and a fetch that throws reads to the plugin
 		// as a server with no name for this person, so it is answered by hand.
 		fetchFn: async (url: string) => {

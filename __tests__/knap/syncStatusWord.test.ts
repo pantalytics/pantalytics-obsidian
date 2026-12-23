@@ -27,6 +27,7 @@ function syncFor(stored: KnapLink | null): KnapSync {
 	return new KnapSync({
 		serverUrl: "https://knap.test",
 		deviceName: "Laptop",
+		localVaultName: () => "Work notes",
 		fetchFn: async () => new Response(null, { status: 204 }),
 		files: noFiles,
 		load: () => stored,

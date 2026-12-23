@@ -56,6 +56,7 @@ import type { WebSocketImpl } from "./KnapVaultClient";
 import { knapCredential, knapFault } from "./faultSink";
 import type { ServerNotice } from "./notices";
 import { SignInFlow } from "./SignInFlow";
+import { renameFirst, sameVaultName } from "./vaultName";
 
 /** What a link rejects with when the person cancelled the choice. */
 export const LINK_CANCELLED = "Nothing was linked.";
@@ -161,6 +162,8 @@ export function checking(status: Pick<KnapStatus, "checked">): boolean {
 export interface KnapSyncOptions {
 	serverUrl: string;
 	deviceName: string;
+	/** What this local vault is called now. A link needs the cloud vault's name (ADR-0124). */
+	localVaultName: () => string;
 	/** "mac", "windows", "linux", "ipad", "iphone" or "android"; told to the server. */
 	platform?: string;
 	fetchFn: Fetch;
@@ -435,6 +438,12 @@ export class KnapSync {
 		const stored = this.options.load();
 		if (!stored?.token) {
 			throw new Error("Sign in first.");
+		}
+		// Before anything stops or is saved: a refused link leaves the one
+		// this vault may already have as it was.
+		const local = this.options.localVaultName();
+		if (!sameVaultName(local, vault.name)) {
+			throw new Error(renameFirst(local, vault.name));
 		}
 		this.stop();
 		// A fresh link starts with no record of what this device last agreed

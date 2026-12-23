@@ -39,6 +39,7 @@ function engine(network: FakeNetwork, files: MemoryFiles, stored: KnapLink | nul
 	const sync = new KnapSync({
 		serverUrl: "https://knap.test",
 		deviceName: "Laptop",
+		localVaultName: () => "Work notes",
 		fetchFn: answers,
 		files,
 		load: () => held,

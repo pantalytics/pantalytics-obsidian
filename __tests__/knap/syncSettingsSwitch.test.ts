@@ -62,6 +62,7 @@ async function linkWith(syncSettings: boolean | "unreachable") {
 	const sync = new KnapSync({
 		serverUrl: "https://knap.test",
 		deviceName: "Laptop",
+		localVaultName: () => "Work notes",
 		fetchFn,
 		files: new MemoryFiles(),
 		config: new MemoryConfig(),
@@ -118,6 +119,7 @@ describe("linking to a cloud vault whose settings replace this device's (ADR-010
 		const sync = new KnapSync({
 			serverUrl: "https://knap.test",
 			deviceName: "Laptop",
+			localVaultName: () => "Work notes",
 			fetchFn,
 			files: new MemoryFiles(),
 			config,
