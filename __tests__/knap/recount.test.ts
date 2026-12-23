@@ -50,6 +50,7 @@ describe("the count on a device's sockets", () => {
 		const sync = new KnapSync({
 			serverUrl: "https://knap.test",
 			deviceName: "Laptop",
+			localVaultName: () => "Work notes",
 			fetchFn: answers,
 			files,
 			load: () => held,

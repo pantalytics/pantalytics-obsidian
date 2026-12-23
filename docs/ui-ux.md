@@ -488,6 +488,22 @@ over a synced tree, and what follows is the first sync, which the strip behind
 has a word for. A modal held open over minutes of downloading would be a second
 place saying the same thing, over a vault a person cannot use while it is up.
 
+**The two vaults have the same name, or this modal does not open** (admin
+ADR-0124). A link to a note finds the vault by its name on the device, so a
+local vault called something else opens the wrong note. The names are compared
+exactly, capitals and spaces included, when a vault is picked, and before
+anything is written:
+
+```
+  ┌ Rename this vault first ──────────────────────────────┐
+  │ This vault is called "Work". Rename it to "Work       │
+  │ notes" in Obsidian, then link it again.               │
+  │                              [ Close ] [ Copy name ]  │
+  └───────────────────────────────────────────────────────┘
+```
+
+A link that is already there keeps syncing, whatever the names are.
+
 A step that fails stops the list where it stood, with that step marked and the
 sentence under it. The modal stays, because a modal that vanished would leave
 the failure to a notice in the corner over a screen that still says *Not linked*

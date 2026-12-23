@@ -31,6 +31,7 @@ function syncWith(
 	const sync = new KnapSync({
 		serverUrl: "https://knap.test",
 		deviceName: "Laptop",
+		localVaultName: () => "Work notes",
 		fetchFn,
 		files: noFiles,
 		load: () => held,

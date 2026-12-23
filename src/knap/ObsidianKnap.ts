@@ -40,6 +40,8 @@ import { SIGNIN_ACTION } from "./SignInFlow";
 import { obsidianFetch } from "./obsidianFetch";
 import { followHistory } from "./history/ObsidianHistory";
 import { startOnLoad } from "./startOnLoad";
+import { RenameVaultModal } from "./RenameVaultModal";
+import { sameVaultName } from "./vaultName";
 
 declare const KNAP_SERVER_URL: string;
 
@@ -186,6 +188,7 @@ export function registerKnapBeta(host: KnapHost): KnapSync | null {
 	const sync = new KnapSync({
 		serverUrl,
 		deviceName: device,
+		localVaultName: () => host.app.vault.getName(),
 		platform: platform(),
 		fetchFn: obsidianFetch,
 		files: new ObsidianFileStore(host.app.vault, host.app.fileManager),
@@ -260,6 +263,12 @@ export function registerKnapBeta(host: KnapHost): KnapSync | null {
 				host,
 				() => sync.listVaults(),
 				(vault) => {
+					const local = host.app.vault.getName();
+					if (!sameVaultName(local, vault.name)) {
+						new RenameVaultModal(host.app, local, vault.name).open();
+						resolve();
+						return;
+					}
 					// The picker hands over to the progress modal, which is
 					// what the person watches from here. It reports each step,
 					// closes itself when the link is made, and stays up with
