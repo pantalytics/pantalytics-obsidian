@@ -117,13 +117,15 @@ real engine.
 ```
   Settings → Sign in
         │
-        ├─▶ window.open(  <server>/auth/plugin/start?plugin=pantalytics  )
+        ├─▶ window.open(  <server>/auth/plugin/start?plugin=pantalytics&challenge=…  )
         │        the browser does the OAuth. The plugin holds no client id,
         │        no secret, and never talks to the issuer itself.
         │
         └─◀ obsidian://pantalytics/signin?code=…
                  │  a one-time handoff code, never a credential:
-                 │  a deep-link URL survives in browser history
+                 │  a deep-link URL survives in browser history.
+                 │  It is redeemed with the verifier behind the challenge,
+                 │  which never left the plugin (signInProof.ts)
                  ▼
              POST /auth/plugin/exchange  ──▶  this device's token
 ```

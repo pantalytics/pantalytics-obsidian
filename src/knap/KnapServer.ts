@@ -154,16 +154,16 @@ export class KnapServer {
 	}
 
 	/** Where the sign-in starts: the page the plugin opens in a browser. */
-	signInUrl(): string {
-		return `${this.baseUrl}/auth/plugin/start?plugin=${PLUGIN_ID}`;
+	signInUrl(challenge: string): string {
+		return `${this.baseUrl}/auth/plugin/start?plugin=${PLUGIN_ID}&challenge=${encodeURIComponent(challenge)}`;
 	}
 
 	/** Trade the deep link's one-time code for this device's own token. */
-	async exchange(code: string, device: string): Promise<string> {
+	async exchange(code: string, device: string, verifier: string): Promise<string> {
 		const response = await this.fetchFn(`${this.baseUrl}/auth/plugin/exchange`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ code, device }),
+			body: JSON.stringify({ code, device, verifier }),
 		});
 		if (!response.ok) {
 			throw new KnapServerError(
