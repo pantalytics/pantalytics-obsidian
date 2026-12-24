@@ -61,10 +61,11 @@ describe("KnapServer", () => {
 		});
 		const server = new KnapServer("https://knap.test", fetchFn);
 
-		expect(await server.exchange("eenmalig", "Laptop")).toBe("knap_abc");
+		expect(await server.exchange("eenmalig", "Laptop", "v-1")).toBe("knap_abc");
 		expect(JSON.parse(String(calls[0].init?.body)).device).toBe("Laptop");
+		expect(JSON.parse(String(calls[0].init?.body)).verifier).toBe("v-1");
 
-		await expect(server.exchange("eenmalig-maar-op", "Laptop")).rejects.toThrow(
+		await expect(server.exchange("eenmalig-maar-op", "Laptop", "v-1")).rejects.toThrow(
 			/already used or has expired/,
 		);
 	});
@@ -148,7 +149,9 @@ describe("KnapServer", () => {
 	it("builds the socket and file addresses the server serves", () => {
 		const server = new KnapServer("https://knap.example", async () => new Response(""));
 		expect(server.syncUrl("v1")).toBe("wss://knap.example/sync/v1");
-		expect(server.signInUrl()).toBe("https://knap.example/auth/plugin/start?plugin=pantalytics");
+		expect(server.signInUrl("c-1")).toBe(
+			"https://knap.example/auth/plugin/start?plugin=pantalytics&challenge=c-1",
+		);
 	});
 
 	it("round-trips an attachment and verifies nothing itself", async () => {

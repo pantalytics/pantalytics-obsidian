@@ -7,12 +7,16 @@
  * code, never a credential, because a deep-link URL survives in browser
  * history. The exchange for the real token happens over TLS, exactly once.
  *
+ * The code only works for the plugin that started the sign-in: it keeps a
+ * verifier and sends its hash along (`signInProof.ts`).
+ *
  * The action carries the plugin's id, and the server sends the deep link
  * back to the id the sign-in started from (ADR-0103).
  */
 
 import { PLUGIN_ID } from "../pluginId";
 import type { KnapServer } from "./KnapServer";
+import { newSignInProof, type SignInProof } from "./signInProof";
 
 /** Registered with registerObsidianProtocolHandler at plugin load. */
 export const SIGNIN_ACTION = `${PLUGIN_ID}/signin`;
@@ -26,15 +30,35 @@ interface Pending {
 	resolve: (token: string) => void;
 	reject: (error: Error) => void;
 	timer: number;
+	verifier: string;
 }
 
 export class SignInFlow {
 	private pending: Pending | null = null;
+	private attempt = 0;
+	/**
+	 * Made ahead of the click. Hashing is asynchronous, and a phone may
+	 * refuse to open a browser that is not opened in the click itself.
+	 */
+	private ready: SignInProof | null = null;
 
 	constructor(
 		private readonly server: KnapServer,
 		private readonly deviceName: string,
-	) {}
+	) {
+		this.prepare();
+	}
+
+	private prepare(): void {
+		newSignInProof().then(
+			(proof) => {
+				this.ready = proof;
+			},
+			() => {
+				// begin() makes one itself, and says so when that fails too.
+			},
+		);
+	}
 
 	/**
 	 * Start the flow: open the browser, and settle when the deep link comes
@@ -43,13 +67,29 @@ export class SignInFlow {
 	 */
 	begin(openUrl: OpenUrl): Promise<string> {
 		this.cancel(new Error("A newer sign-in replaced this one."));
-		openUrl(this.server.signInUrl());
+		const attempt = this.attempt;
+		const proof = this.ready;
+		if (proof) {
+			this.ready = null;
+			this.prepare();
+			return this.open(openUrl, proof);
+		}
+		return newSignInProof().then((made) => {
+			if (attempt !== this.attempt) {
+				throw new Error("This sign-in was stopped. Try again.");
+			}
+			return this.open(openUrl, made);
+		});
+	}
+
+	private open(openUrl: OpenUrl, proof: SignInProof): Promise<string> {
+		openUrl(this.server.signInUrl(proof.challenge));
 		return new Promise<string>((resolve, reject) => {
 			const timer = window.setTimeout(() => {
 				this.pending = null;
 				reject(new Error("The sign-in took too long. Try again."));
 			}, SIGNIN_TIMEOUT_MS);
-			this.pending = { resolve, reject, timer };
+			this.pending = { resolve, reject, timer, verifier: proof.verifier };
 		});
 	}
 
@@ -69,13 +109,14 @@ export class SignInFlow {
 			return true;
 		}
 		this.server
-			.exchange(code, this.deviceName)
+			.exchange(code, this.deviceName, pending.verifier)
 			.then((token) => pending.resolve(token))
 			.catch((error: Error) => pending.reject(error));
 		return true;
 	}
 
 	cancel(reason: Error): void {
+		this.attempt += 1;
 		const pending = this.pending;
 		if (!pending) return;
 		this.pending = null;
