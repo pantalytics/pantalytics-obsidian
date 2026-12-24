@@ -33,8 +33,16 @@ describe("what settings sync carries", () => {
 		// The id before ADR-0103: its folder stays on disk with the old token.
 		[".obsidian/plugins/synced-vaults/data.json", false],
 		[".obsidian/plugins/synced-vaults", false],
+		// The same folder on a disk that does not tell case apart.
+		[".obsidian/plugins/Pantalytics/data.json", false],
+		[".obsidian/Plugins/pantalytics/data.json", false],
+		[".obsidian/PLUGINS/SYNCED-VAULTS/data.json", false],
+		[".obsidian/plugins/Pantalytics", false],
+		// The long s, which case folding turns into an s.
+		[".obsidian/plugins/pantalytic\u017f/data.json", false],
 		// A plugin whose name merely starts the same way is not ours.
 		[".obsidian/plugins/pantalytics-extra/main.js", true],
+		[".obsidian/plugins/Pantalytics-Extra/main.js", true],
 		// Which panes are open, on either kind of device.
 		[".obsidian/workspace.json", false],
 		[".obsidian/workspace-mobile.json", false],

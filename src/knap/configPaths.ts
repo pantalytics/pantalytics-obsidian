@@ -103,7 +103,10 @@ export function isSyncedConfig(vaultPath: string): boolean {
 	if (parts.length === 2 && parts[1].toLowerCase().startsWith(WORKSPACE_STEM)) {
 		return false;
 	}
-	const inside = parts.slice(1).join("/");
+	// Folded, because a Mac and a Windows disk are: there `plugins/Pantalytics`
+	// is our own folder, token included, under another spelling. Upper case
+	// first, so a letter with an odd lower case (the long s) folds too.
+	const inside = parts.slice(1).join("/").normalize("NFKC").toUpperCase().toLowerCase();
 	return !REFUSED_PREFIXES.some(
 		(prefix) => inside === prefix || inside.startsWith(prefix + "/"),
 	);

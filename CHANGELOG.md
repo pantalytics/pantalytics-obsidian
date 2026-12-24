@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Pantalytics' own settings, with your sign-in in them, stay on the device however the plugin's folder is spelled. On a Mac or Windows a folder written as `Pantalytics` is the same folder, and settings sync took it along.
 - Signing in is tied to the Obsidian that started it: the link that comes back from the browser works only there.
 - A vault links only to a cloud vault with exactly the same name. When the names differ, Pantalytics shows which name to give this vault, with **Copy name**. A link to a note finds the vault by its name, so a different name opened the wrong note. Vaults that are already linked keep syncing.
 - Version history says who wrote each version and how: *Rutger · Obsidian desktop*, *Rutger · Obsidian mobile* or *Rutger · MCP*. It used to say *Before an AI edit* on a version that held your own text from just before the AI changed it.
